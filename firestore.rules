@@ -1,0 +1,272 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isRoomHost(roomId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+        get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid;
+    }
+    function isRoomMember(roomId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+        (
+          get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid ||
+          request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids
+        );
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserPublic(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'lookIndex', 'wins', 'matchesPlayed', 'totalPoints', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'lookIndex', 'wins', 'matchesPlayed', 'totalPoints', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32 &&
+        data.lookIndex is int && data.lookIndex >= 0 && data.lookIndex <= 7 &&
+        data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
+        data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 100000 &&
+        data.totalPoints is int && data.totalPoints >= 0 && data.totalPoints <= 100000000 &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+        data.email is string && data.email.size() <= 200 &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidLeaderboard(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'lookIndex', 'wins', 'matchesPlayed', 'totalPoints', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'lookIndex', 'wins', 'matchesPlayed', 'totalPoints', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32 &&
+        data.lookIndex is int && data.lookIndex >= 0 && data.lookIndex <= 7 &&
+        data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
+        data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 100000 &&
+        data.totalPoints is int && data.totalPoints >= 0 && data.totalPoints <= 100000000 &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll([
+          'code', 'hostUid', 'status', 'phase', 'playerCount', 'totalRounds',
+          'pointPreset', 'ruleVariant', 'extraRoleBehavior', 'botFillMode',
+          'roundNumber', 'activeSeatIndex', 'accuserSeatIndex', 'accusedSeatIndex',
+          'lastStolenAmount', 'memberUids', 'seats', 'revealedRoles',
+          'extraRevealQueue', 'tellsBySeat', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'hostUid', 'status', 'phase', 'playerCount', 'totalRounds',
+          'pointPreset', 'ruleVariant', 'extraRoleBehavior', 'botFillMode',
+          'roundNumber', 'activeSeatIndex', 'accuserSeatIndex', 'accusedSeatIndex',
+          'lastJudgmentCorrect', 'lastStolenAmount', 'memberUids', 'seats',
+          'revealedRoles', 'extraRevealQueue', 'tellsBySeat', 'speech',
+          'pendingAccusedSeatIndex', 'pendingActionType', 'pendingActionByUid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidRoomCode(data.code) && data.code == roomId &&
+        isValidId(data.hostUid) &&
+        data.status in ['lobby', 'playing', 'finished'] &&
+        data.phase in [
+          'lobby', 'shuffle_toss', 'draw', 'peek_view', 'king_reveal',
+          'queen_reveal', 'extra_reveal', 'minister_reveal', 'police_reveal',
+          'accusation', 'judgment_reveal', 'round_summary', 'match_over'
+        ] &&
+        data.playerCount is int && data.playerCount >= 4 && data.playerCount <= 8 &&
+        data.totalRounds is int && data.totalRounds >= 3 && data.totalRounds <= 15 &&
+        data.pointPreset in ['standard', 'high_stakes'] &&
+        data.ruleVariant in ['chain', 'direct'] &&
+        data.extraRoleBehavior in ['reveal_chain', 'stay_hidden'] &&
+        data.botFillMode in ['random', 'cautious', 'bluffer', 'analyst'] &&
+        data.roundNumber is int && data.roundNumber >= 0 && data.roundNumber <= 20 &&
+        data.activeSeatIndex is int && data.activeSeatIndex >= -1 && data.activeSeatIndex <= 7 &&
+        data.accuserSeatIndex is int && data.accuserSeatIndex >= -1 && data.accuserSeatIndex <= 7 &&
+        data.accusedSeatIndex is int && data.accusedSeatIndex >= -1 && data.accusedSeatIndex <= 7 &&
+        (!('lastJudgmentCorrect' in data) || data.lastJudgmentCorrect == null || data.lastJudgmentCorrect is bool) &&
+        data.lastStolenAmount is int && data.lastStolenAmount >= 0 && data.lastStolenAmount <= 100000 &&
+        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 8 && data.memberUids[0] is string &&
+        data.seats is list && data.seats.size() >= 4 && data.seats.size() <= 8 && data.seats[0] is map &&
+        data.revealedRoles is map &&
+        data.extraRevealQueue is list && data.extraRevealQueue.size() <= 4 &&
+        data.tellsBySeat is map &&
+        (!('speech' in data) || data.speech == null || data.speech is map) &&
+        (!('pendingAccusedSeatIndex' in data) || (data.pendingAccusedSeatIndex is int && data.pendingAccusedSeatIndex >= -1 && data.pendingAccusedSeatIndex <= 7)) &&
+        (!('pendingActionType' in data) || data.pendingActionType == null || data.pendingActionType in ['none', 'accuse', 'advance']) &&
+        (!('pendingActionByUid' in data) || data.pendingActionByUid == null || (data.pendingActionByUid is string && data.pendingActionByUid.size() <= 128)) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidSeatSecret(data) {
+      return data.keys().hasAll(['ownerUid', 'seatIndex', 'roleId', 'pointsOnChit', 'roundNumber', 'revealed', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'seatIndex', 'roleId', 'pointsOnChit', 'roundNumber', 'revealed', 'updatedAt']) &&
+        isValidId(data.ownerUid) &&
+        data.seatIndex is int && data.seatIndex >= 0 && data.seatIndex <= 7 &&
+        data.roleId in ['king', 'queen', 'minister', 'police', 'thief', 'judge', 'doctor', 'soldier'] &&
+        data.pointsOnChit is int && data.pointsOnChit >= 0 && data.pointsOnChit <= 10000 &&
+        data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 20 &&
+        data.revealed is bool &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidRoundLedger(data) {
+      return data.keys().hasAll(['roundNumber', 'accuserSeatIndex', 'accusedSeatIndex', 'thiefSeatIndex', 'wasCorrect', 'stolenAmount', 'results', 'createdAt']) &&
+        data.keys().hasOnly(['roundNumber', 'accuserSeatIndex', 'accusedSeatIndex', 'thiefSeatIndex', 'wasCorrect', 'stolenAmount', 'results', 'createdAt']) &&
+        data.roundNumber is int && data.roundNumber >= 1 && data.roundNumber <= 20 &&
+        data.accuserSeatIndex is int && data.accuserSeatIndex >= 0 && data.accuserSeatIndex <= 7 &&
+        data.accusedSeatIndex is int && data.accusedSeatIndex >= 0 && data.accusedSeatIndex <= 7 &&
+        data.thiefSeatIndex is int && data.thiefSeatIndex >= 0 && data.thiefSeatIndex <= 7 &&
+        data.wasCorrect is bool &&
+        data.stolenAmount is int && data.stolenAmount >= 0 && data.stolenAmount <= 100000 &&
+        data.results is list && data.results.size() >= 4 && data.results.size() <= 8 && data.results[0] is map &&
+        data.createdAt == request.time;
+    }
+
+    // --- /users/{userId} (Public Profile, Zero PII) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isVerified() && isValidId(userId) &&
+        isValidUserPublic(incoming(), userId) &&
+        incoming().createdAt == request.time;
+      allow update: if isVerified() && isValidId(userId) &&
+        isValidUserPublic(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lookIndex', 'wins', 'matchesPlayed', 'totalPoints', 'updatedAt']);
+      allow delete: if false;
+
+      // Isolated Private PII
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && request.auth.uid == userId;
+        allow list: if false;
+        allow create: if isVerified() && isValidId(userId) && isValidId(docId) &&
+          docId == 'info' && isValidUserPrivate(incoming(), userId);
+        allow update: if isVerified() && isValidId(userId) && isValidId(docId) &&
+          docId == 'info' && isValidUserPrivate(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // --- /leaderboard/{userId} (Public Ranking) ---
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.matchesPlayed >= 0;
+      allow create: if isVerified() && isValidId(userId) && isValidLeaderboard(incoming(), userId);
+      allow update: if isVerified() && isValidId(userId) &&
+        isValidLeaderboard(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lookIndex', 'wins', 'matchesPlayed', 'totalPoints', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- /rooms/{roomId} (Live Multiplayer Table) ---
+    match /rooms/{roomId} {
+      // Allow lookup by exact 6-char room code when joining lobby or as member
+      allow get: if isSignedIn() && isValidRoomCode(roomId) &&
+        (existing().status == 'lobby' || existing().hostUid == request.auth.uid || request.auth.uid in existing().memberUids);
+
+      // Strictly scoped list query (users see only their own rooms)
+      allow list: if isSignedIn() &&
+        (resource.data.hostUid == request.auth.uid || request.auth.uid in resource.data.memberUids);
+
+      allow create: if isVerified() && isValidRoomCode(roomId) &&
+        isValidRoom(incoming(), roomId) &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().status == 'lobby' &&
+        request.auth.uid in incoming().memberUids &&
+        incoming().createdAt == request.time;
+
+      allow update: if isVerified() && isValidRoomCode(roomId) &&
+        isValidRoom(incoming(), roomId) &&
+        existing().status != 'finished' &&
+        incoming().code == existing().code &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().createdAt == existing().createdAt && (
+          // Action 1: Host drives game configuration, chain reveals, and scoring
+          (existing().hostUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'phase', 'playerCount', 'totalRounds', 'pointPreset',
+              'ruleVariant', 'extraRoleBehavior', 'botFillMode', 'roundNumber',
+              'activeSeatIndex', 'accuserSeatIndex', 'accusedSeatIndex',
+              'lastJudgmentCorrect', 'lastStolenAmount', 'memberUids', 'seats',
+              'revealedRoles', 'extraRevealQueue', 'tellsBySeat', 'speech',
+              'pendingAccusedSeatIndex', 'pendingActionType', 'pendingActionByUid',
+              'updatedAt'
+            ])
+          ) ||
+          // Action 2: New player joins an open lobby seat (cannot evict existing members or resize table)
+          (existing().status == 'lobby' &&
+            incoming().status == 'lobby' &&
+            request.auth.uid in incoming().memberUids &&
+            incoming().memberUids.hasAll(existing().memberUids) &&
+            incoming().memberUids.size() <= existing().playerCount &&
+            incoming().seats.size() == existing().seats.size() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'seats', 'updatedAt'])
+          ) ||
+          // Action 3: Seated player sends their own turn intent (reveal/advance/accuse)
+          (existing().status == 'playing' &&
+            request.auth.uid in existing().memberUids &&
+            incoming().pendingActionByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'pendingAccusedSeatIndex', 'pendingActionType', 'pendingActionByUid', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified() && isValidRoomCode(roomId) && existing().hostUid == request.auth.uid;
+
+      // --- /rooms/{roomId}/secrets/{seatDocId} ---
+      match /secrets/{seatDocId} {
+        allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(seatDocId) && (
+          isRoomHost(roomId) ||
+          resource.data.ownerUid == request.auth.uid ||
+          resource.data.revealed == true ||
+          get(/databases/$(database)/documents/rooms/$(roomId)).data.phase in ['judgment_reveal', 'round_summary', 'match_over']
+        );
+        allow list: if isSignedIn() && (isRoomHost(roomId) || resource.data.ownerUid == request.auth.uid || resource.data.revealed == true);
+        allow create: if isVerified() && isValidRoomCode(roomId) && isValidId(seatDocId) &&
+          isValidSeatSecret(incoming()) && isRoomHost(roomId);
+        allow update: if isVerified() && isValidRoomCode(roomId) && isValidId(seatDocId) &&
+          isValidSeatSecret(incoming()) && isRoomHost(roomId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'seatIndex', 'roleId', 'pointsOnChit', 'roundNumber', 'revealed', 'updatedAt']);
+        allow delete: if isVerified() && isValidRoomCode(roomId) && isValidId(seatDocId) && isRoomHost(roomId);
+      }
+
+      // --- /rooms/{roomId}/rounds/{roundDocId} ---
+      match /rounds/{roundDocId} {
+        allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(roundDocId) && isRoomMember(roomId);
+        allow list: if isSignedIn() && isRoomMember(roomId);
+        allow create: if isVerified() && isValidRoomCode(roomId) && isValidId(roundDocId) &&
+          isValidRoundLedger(incoming()) && isRoomHost(roomId);
+        allow update, delete: if false;
+      }
+    }
+  }
+}

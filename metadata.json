@@ -1,0 +1,6 @@
+{
+  "name": "Royal Chits",
+  "description": "A 3D tabletop deduction group game of Raja, Rani, Mantri, Sipahi, and Chor with animated seated characters, folded paper chits, and the chain-of-command variant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

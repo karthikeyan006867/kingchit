@@ -1,0 +1,335 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Public player profile and lifetime game statistics without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "lookIndex": {
+          "type": "integer"
+        },
+        "wins": {
+          "type": "integer"
+        },
+        "matchesPlayed": {
+          "type": "integer"
+        },
+        "totalPoints": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "lookIndex", "wins", "matchesPlayed", "totalPoints", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated private user account metadata (email).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public leaderboard ranking row keyed by player UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "lookIndex": {
+          "type": "integer"
+        },
+        "wins": {
+          "type": "integer"
+        },
+        "matchesPlayed": {
+          "type": "integer"
+        },
+        "totalPoints": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "lookIndex", "wins", "matchesPlayed", "totalPoints", "updatedAt"]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Authoritative live multiplayer game room for 4 to 8 seats with bot backfill.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["lobby", "playing", "finished"]
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "lobby",
+            "shuffle_toss",
+            "draw",
+            "peek_view",
+            "king_reveal",
+            "queen_reveal",
+            "extra_reveal",
+            "minister_reveal",
+            "police_reveal",
+            "accusation",
+            "judgment_reveal",
+            "round_summary",
+            "match_over"
+          ]
+        },
+        "playerCount": {
+          "type": "integer"
+        },
+        "totalRounds": {
+          "type": "integer"
+        },
+        "pointPreset": {
+          "type": "string",
+          "enum": ["standard", "high_stakes"]
+        },
+        "ruleVariant": {
+          "type": "string",
+          "enum": ["chain", "direct"]
+        },
+        "extraRoleBehavior": {
+          "type": "string",
+          "enum": ["reveal_chain", "stay_hidden"]
+        },
+        "botFillMode": {
+          "type": "string",
+          "enum": ["random", "cautious", "bluffer", "analyst"]
+        },
+        "roundNumber": {
+          "type": "integer"
+        },
+        "activeSeatIndex": {
+          "type": "integer"
+        },
+        "accuserSeatIndex": {
+          "type": "integer"
+        },
+        "accusedSeatIndex": {
+          "type": "integer"
+        },
+        "lastJudgmentCorrect": {
+          "type": "boolean"
+        },
+        "lastStolenAmount": {
+          "type": "integer"
+        },
+        "memberUids": {
+          "type": "array"
+        },
+        "seats": {
+          "type": "array"
+        },
+        "revealedRoles": {
+          "type": "object"
+        },
+        "extraRevealQueue": {
+          "type": "array"
+        },
+        "tellsBySeat": {
+          "type": "object"
+        },
+        "speech": {
+          "type": "object"
+        },
+        "pendingActionType": {
+          "type": "string",
+          "enum": ["none", "accuse", "advance"]
+        },
+        "pendingAccusedSeatIndex": {
+          "type": "integer"
+        },
+        "pendingActionByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "hostUid",
+        "status",
+        "phase",
+        "playerCount",
+        "totalRounds",
+        "pointPreset",
+        "ruleVariant",
+        "extraRoleBehavior",
+        "botFillMode",
+        "roundNumber",
+        "activeSeatIndex",
+        "accuserSeatIndex",
+        "accusedSeatIndex",
+        "lastStolenAmount",
+        "memberUids",
+        "seats",
+        "revealedRoles",
+        "extraRevealQueue",
+        "tellsBySeat",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SeatSecret": {
+      "title": "SeatSecret",
+      "description": "Private role chit assigned to a seat until revealed or judged.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seatIndex": {
+          "type": "integer"
+        },
+        "roleId": {
+          "type": "string",
+          "enum": ["king", "queen", "minister", "police", "thief", "judge", "doctor", "soldier"]
+        },
+        "pointsOnChit": {
+          "type": "integer"
+        },
+        "roundNumber": {
+          "type": "integer"
+        },
+        "revealed": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "seatIndex", "roleId", "pointsOnChit", "roundNumber", "revealed", "updatedAt"]
+    },
+    "RoundLedger": {
+      "title": "RoundLedger",
+      "description": "Completed round scoring summary inside a multiplayer room.",
+      "type": "object",
+      "properties": {
+        "roundNumber": {
+          "type": "integer"
+        },
+        "accuserSeatIndex": {
+          "type": "integer"
+        },
+        "accusedSeatIndex": {
+          "type": "integer"
+        },
+        "thiefSeatIndex": {
+          "type": "integer"
+        },
+        "wasCorrect": {
+          "type": "boolean"
+        },
+        "stolenAmount": {
+          "type": "integer"
+        },
+        "results": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["roundNumber", "accuserSeatIndex", "accusedSeatIndex", "thiefSeatIndex", "wasCorrect", "stolenAmount", "results", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public player profile and lifetime score counters."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Private account email isolated from public reads."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public global leaderboard ranked by total points."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/GameRoom" },
+      "description": "Live multiplayer parlor rooms indexed by 6-char room code."
+    },
+    "/rooms/{roomId}/secrets/{seatDocId}": {
+      "schema": { "$ref": "#/entities/SeatSecret" },
+      "description": "Private role chits readable only by seat owner, host, or after reveal."
+    },
+    "/rooms/{roomId}/rounds/{roundDocId}": {
+      "schema": { "$ref": "#/entities/RoundLedger" },
+      "description": "Immutable round-by-round score ledger for room members."
+    }
+  }
+}
