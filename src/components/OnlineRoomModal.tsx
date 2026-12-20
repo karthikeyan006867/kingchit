@@ -14,10 +14,9 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import { BOT_MODULES, BOT_MODULE_LIST, BotModuleId } from '../game/botBrain';
-import { CHARACTER_LOOKS, ROLE_DEFS, getRolePoints, getRolesForPlayerCount } from '../game/roles';
+import { BOT_MODULES } from '../game/botBrain';
+import { CHARACTER_LOOKS } from '../game/roles';
 import { GameSettings, OnlineRoom, UserProfile } from '../game/types';
-import { RoleGlyph } from './RoleGlyph';
 
 interface OnlineRoomModalProps {
   authReady: boolean;
@@ -32,6 +31,7 @@ interface OnlineRoomModalProps {
   onSignIn: () => void;
   onSignOut: () => void;
   onSwitchToLocal: () => void;
+  onOpenGroupCreator: () => void;
   onChangeCount: (count: number) => void;
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
   onCreateRoom: () => void;
@@ -57,9 +57,7 @@ export function OnlineRoomModal({
   onSignIn,
   onSignOut,
   onSwitchToLocal,
-  onChangeCount,
-  onUpdateSettings,
-  onCreateRoom,
+  onOpenGroupCreator,
   onJoinRoom,
   onFillBotsNow,
   onCycleSeatBotModule,
@@ -81,7 +79,6 @@ export function OnlineRoomModal({
     window.setTimeout(() => setCopiedType(null), 1800);
   };
 
-  const activeRoles = getRolesForPlayerCount(room ? room.playerCount : settings.playerCount);
   const isHost = Boolean(room && userProfile && room.hostUid === userProfile.uid);
   const openSeatsCount = room ? room.seats.filter((s) => s.isEmpty).length : 0;
   const humanSeatsCount = room ? room.seats.filter((s) => !s.isEmpty && !s.isBot).length : 0;
@@ -250,176 +247,25 @@ export function OnlineRoomModal({
                 </div>
               )}
 
-              {/* Create New Online Room */}
-              <div className="rounded-lg border border-[#d4a24c]/25 bg-[#1a1321] p-4 space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-[#d4a24c]">
-                    Host a New Real-Time Room
-                  </span>
-                  <span className="text-[11px] text-[#b8ac98]">
-                    Select number of seats first
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-5 gap-2">
-                  {[4, 5, 6, 7, 8].map((n) => (
-                    <button
-                      key={n}
-                      onClick={() => onChangeCount(n)}
-                      className={`py-2 rounded-lg border text-sm font-semibold tabular-nums transition-colors cursor-pointer ${
-                        settings.playerCount === n
-                          ? 'bg-[#d4a24c] border-[#ecc372] text-[#1a1109]'
-                          : 'bg-[#120d17] border-[#d4a24c]/22 text-[#e8decb] hover:border-[#d4a24c]/55'
-                      }`}
-                    >
-                      {n}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#c8bca6]">
-                  {activeRoles.map((rId) => (
-                    <span key={rId} className="inline-flex items-center gap-1 whitespace-nowrap">
-                      <span style={{ color: ROLE_DEFS[rId].accentHex }}>
-                        <RoleGlyph roleId={rId} size={12} />
-                      </span>
-                      <span className="text-[#f0e5d0]">{ROLE_DEFS[rId].englishName}</span>
-                      <span className="font-mono tabular-nums text-[#a59985]">
-                        {getRolePoints(rId, settings.pointPreset)}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div>
-                    <span className="block text-[10px] uppercase tracking-wider text-[#b8ac98] mb-1">
-                      Rounds
-                    </span>
-                    <div className="grid grid-cols-4 gap-1 p-0.5 rounded bg-[#120d17] border border-[#d4a24c]/18">
-                      {[3, 5, 10, 15].map((r) => (
-                        <button
-                          key={r}
-                          onClick={() => onUpdateSettings({ totalRounds: r })}
-                          className={`py-1 rounded text-xs font-semibold tabular-nums cursor-pointer ${
-                            settings.totalRounds === r ? 'bg-[#d4a24c] text-[#1a1109]' : 'text-[#c4b7a0]'
-                          }`}
-                        >
-                          {r}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] uppercase tracking-wider text-[#b8ac98] mb-1">
-                      Points
-                    </span>
-                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded bg-[#120d17] border border-[#d4a24c]/18">
-                      <button
-                        onClick={() => onUpdateSettings({ pointPreset: 'standard' })}
-                        className={`py-1 rounded text-xs font-medium cursor-pointer ${
-                          settings.pointPreset === 'standard' ? 'bg-[#d4a24c] text-[#1a1109]' : 'text-[#c4b7a0]'
-                        }`}
-                      >
-                        Standard
-                      </button>
-                      <button
-                        onClick={() => onUpdateSettings({ pointPreset: 'high_stakes' })}
-                        className={`py-1 rounded text-xs font-medium cursor-pointer ${
-                          settings.pointPreset === 'high_stakes' ? 'bg-[#d4a24c] text-[#1a1109]' : 'text-[#c4b7a0]'
-                        }`}
-                      >
-                        High
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] uppercase tracking-wider text-[#b8ac98] mb-1">
-                      Guess Rule
-                    </span>
-                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded bg-[#120d17] border border-[#d4a24c]/18">
-                      <button
-                        onClick={() => onUpdateSettings({ ruleVariant: 'chain' })}
-                        className={`py-1 rounded text-xs font-medium cursor-pointer ${
-                          settings.ruleVariant === 'chain' ? 'bg-[#d4a24c] text-[#1a1109]' : 'text-[#c4b7a0]'
-                        }`}
-                      >
-                        Chain
-                      </button>
-                      <button
-                        onClick={() => onUpdateSettings({ ruleVariant: 'direct' })}
-                        className={`py-1 rounded text-xs font-medium cursor-pointer ${
-                          settings.ruleVariant === 'direct' ? 'bg-[#d4a24c] text-[#1a1109]' : 'text-[#c4b7a0]'
-                        }`}
-                      >
-                        Direct
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-[#120d17] border border-[#d4a24c]/18 rounded-lg px-3 py-2">
-                  <span className="text-[#c8bca6]">
-                    Wrong guess on next role swaps both players&apos; chits
-                  </span>
-                  <div className="flex items-center gap-1 p-0.5 rounded bg-[#1a1321]">
-                    <button
-                      onClick={() => onUpdateSettings({ swapOnWrongGuess: true })}
-                      className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer ${
-                        settings.swapOnWrongGuess ? 'bg-[#d4a24c] text-[#1a1109]' : 'text-[#c4b7a0]'
-                      }`}
-                    >
-                      Guess &amp; Swap
-                    </button>
-                    <button
-                      onClick={() => onUpdateSettings({ swapOnWrongGuess: false })}
-                      className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer ${
-                        !settings.swapOnWrongGuess ? 'bg-[#d4a24c] text-[#1a1109]' : 'text-[#c4b7a0]'
-                      }`}
-                    >
-                      Auto Reveal
-                    </button>
-                  </div>
-                </div>
-
-                {/* Bot Backfill Module Selector */}
+              {/* Dedicated Group Creator Launch Card */}
+              <div className="rounded-xl border border-[#d4a24c]/30 bg-[#1c1425] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <span className="block text-[10px] uppercase tracking-wider text-[#b8ac98] mb-1.5">
-                    Bot Backfill Module (for empty seats)
-                  </span>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                    {BOT_MODULE_LIST.map((modId) => {
-                      const mod = BOT_MODULES[modId];
-                      const active = settings.botFillMode === modId;
-                      return (
-                        <button
-                          key={modId}
-                          onClick={() => onUpdateSettings({ botFillMode: modId })}
-                          className={`px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#2a1f32] border-[#d4a24c] text-[#f5efe2]'
-                              : 'bg-[#120d17] border-[#d4a24c]/16 text-[#b8ac98] hover:text-[#f5efe2]'
-                          }`}
-                        >
-                          <div className="text-xs font-semibold" style={active ? { color: mod.accentHex } : undefined}>
-                            {mod.shortLabel}
-                          </div>
-                          <div className="text-[10px] leading-tight text-[#a89b86] mt-0.5 line-clamp-2">
-                            {modId === 'random' ? 'Random mix' : modId === 'cautious' ? 'Reads tells' : modId === 'bluffer' ? 'Bluffs faces' : 'Tracks odds'}
-                          </div>
-                        </button>
-                      );
-                    })}
+                  <h2 className="font-display text-lg font-bold text-[#f5efe2]">
+                    Host a New Group
+                  </h2>
+                  <p className="text-xs text-[#c4b7a0] mt-1 leading-relaxed">
+                    Open the Group Creator page to set group name, seat count (4–8), Guess &amp; Swap rules, and AI bot brains — then return right here to play.
+                  </p>
+                  <div className="mt-2 text-[11px] font-mono text-[#ecc372] tabular-nums">
+                    Current preset: {settings.groupName} · {settings.playerCount} seats · {settings.totalRounds} rounds
                   </div>
                 </div>
-
                 <button
-                  onClick={onCreateRoom}
-                  disabled={busy}
-                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-lg bg-[#d4a24c] hover:bg-[#e5b55e] text-[#1a1109] font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60"
+                  onClick={onOpenGroupCreator}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#d4a24c] hover:bg-[#e5b55e] text-[#1a1109] font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-4 h-4" />
-                  {busy ? 'Creating room...' : 'Create Live Room'}
+                  Create Group
                 </button>
               </div>
             </div>
@@ -431,7 +277,7 @@ export function OnlineRoomModal({
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#1c1424] border border-[#d4a24c]/30 px-4 py-3">
                 <div>
                   <div className="text-[11px] uppercase tracking-wider text-[#b8ac98]">
-                    Room Code · Share with friends
+                    {room.groupName || 'Royal Group'} · Share code with friends
                   </div>
                   <div className="font-mono text-2xl font-bold tracking-[0.25em] text-[#ecc372] mt-0.5">
                     {room.code}
@@ -556,6 +402,17 @@ export function OnlineRoomModal({
               </div>
             </div>
           )}
+        </div>
+        <div className="px-6 py-2 bg-[#0d0911] border-t border-white/5 text-center text-[11px] text-[#9d917e]">
+          Created by{' '}
+          <a
+            href="https://karthikeyang.vercel.app"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[#e7c985] hover:underline font-medium"
+          >
+            Karthikeyan G
+          </a>
         </div>
       </div>
     </div>

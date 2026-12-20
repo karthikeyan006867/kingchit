@@ -81,7 +81,7 @@ service cloud.firestore {
           'extraRevealQueue', 'tellsBySeat', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'code', 'hostUid', 'status', 'phase', 'playerCount', 'totalRounds',
+          'code', 'groupName', 'hostUid', 'status', 'phase', 'playerCount', 'totalRounds',
           'pointPreset', 'ruleVariant', 'swapOnWrongGuess', 'extraRoleBehavior', 'botFillMode',
           'roundNumber', 'activeSeatIndex', 'accuserSeatIndex', 'accusedSeatIndex',
           'chainTargetRole', 'eliminatedSeatIndices', 'swapEvent',
@@ -91,6 +91,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         isValidRoomCode(data.code) && data.code == roomId &&
+        (!('groupName' in data) || (data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 40)) &&
         isValidId(data.hostUid) &&
         data.status in ['lobby', 'playing', 'finished'] &&
         data.phase in [
@@ -148,6 +149,17 @@ service cloud.firestore {
         data.wasCorrect is bool &&
         data.stolenAmount is int && data.stolenAmount >= 0 && data.stolenAmount <= 100000 &&
         data.results is list && data.results.size() >= 4 && data.results.size() <= 8 && data.results[0] is map &&
+        data.createdAt == request.time;
+    }
+
+    function isValidRoomMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderName', 'seatIndex', 'isBot', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['senderUid', 'senderName', 'seatIndex', 'isBot', 'text', 'createdAt']) &&
+        isValidId(data.senderUid) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 32 &&
+        data.seatIndex is int && data.seatIndex >= -1 && data.seatIndex <= 7 &&
+        data.isBot is bool &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 180 &&
         data.createdAt == request.time;
     }
 
@@ -217,7 +229,7 @@ service cloud.firestore {
           // Action 1: Host drives game configuration, chain reveals, swaps, and scoring
           (existing().hostUid == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'phase', 'playerCount', 'totalRounds', 'pointPreset',
+              'groupName', 'status', 'phase', 'playerCount', 'totalRounds', 'pointPreset',
               'ruleVariant', 'swapOnWrongGuess', 'extraRoleBehavior', 'botFillMode', 'roundNumber',
               'activeSeatIndex', 'accuserSeatIndex', 'accusedSeatIndex',
               'chainTargetRole', 'eliminatedSeatIndices', 'swapEvent',
@@ -271,6 +283,18 @@ service cloud.firestore {
         allow list: if isSignedIn() && isRoomMember(roomId);
         allow create: if isVerified() && isValidRoomCode(roomId) && isValidId(roundDocId) &&
           isValidRoundLedger(incoming()) && isRoomHost(roomId);
+        allow update, delete: if false;
+      }
+
+      // --- /rooms/{roomId}/messages/{messageId} (Bluff Chat & Emojis) ---
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidRoomCode(roomId) && isValidId(messageId) && isRoomMember(roomId);
+        allow list: if isSignedIn() && isRoomMember(roomId);
+        allow create: if isVerified() && isValidRoomCode(roomId) && isValidId(messageId) &&
+          isRoomMember(roomId) &&
+          isValidRoomMessage(incoming()) &&
+          incoming().senderUid == request.auth.uid &&
+          (incoming().isBot == false || isRoomHost(roomId));
         allow update, delete: if false;
       }
     }

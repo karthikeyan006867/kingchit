@@ -17,9 +17,11 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { GroupCreatorPage } from './components/GroupCreatorPage';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { LobbyModal } from './components/LobbyModal';
 import { OnlineRoomModal } from './components/OnlineRoomModal';
+import { ParlorChat } from './components/ParlorChat';
 import { RoleGlyph } from './components/RoleGlyph';
 import { BurstRequest, RoyalTableStage } from './components/RoyalTableStage';
 import { RulesModal } from './components/RulesModal';
@@ -27,9 +29,15 @@ import { ScoreboardModal } from './components/ScoreboardModal';
 import {
   BOT_MODULES,
   BOT_MODULE_LIST,
+  BotChatContext,
+  BotMemoryMap,
   BotModuleId,
   chooseBotAccusation,
+  chooseBotChainGuess,
+  generateBotChatLine,
   pickTellForRoleAndModule,
+  updateBotMemoryRound,
+  updateBotMemorySwap,
 } from './game/botBrain';
 import {
   ROLE_DEFS,
@@ -49,6 +57,7 @@ import {
 import {
   AppMode,
   CameraPreset,
+  ChatMessage,
   GamePhase,
   GameSettings,
   OnlineRoom,
@@ -78,9 +87,11 @@ import {
   normalizeRoomCode,
   recordMatchStatsAndLeaderboard,
   revealSeatAndUpdateRoom,
+  sendRoomChatMessage,
   submitPlayerAction,
   subscribeToMySecret,
   subscribeToRoom,
+  subscribeToRoomMessages,
   subscribeToRoomRounds,
   swapSeatsAndUpdateRoom,
   syncUserProfile,
@@ -104,8 +115,15 @@ export default function App() {
   const [showRules, setShowRules] = useState(false);
   const [showScoreboard, setShowScoreboard] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [showGroupCreator, setShowGroupCreator] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [onlineMessages, setOnlineMessages] = useState<ChatMessage[]>([]);
+  const [localMessages, setLocalMessages] = useState<ChatMessage[]>([]);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const botMemoryRef = useRef<BotMemoryMap>({});
+  const lastSeenMsgCountRef = useRef(0);
 
   // --- Shared Settings (Local + Room Creation defaults) ---
   const [settings, setSettings] = useState<GameSettings>(() => {
@@ -228,11 +246,113 @@ export default function App() {
       }
     );
     const unsubRounds = subscribeToRoomRounds(roomCode, setOnlineRounds);
+    const unsubMessages = subscribeToRoomMessages(roomCode, setOnlineMessages);
     return () => {
       unsubRoom();
       unsubRounds();
+      unsubMessages();
     };
   }, [roomCode, authReady, userProfile]);
+
+  // Reset seen chat pointer when switching room/mode
+  useEffect(() => {
+    lastSeenMsgCountRef.current = 0;
+    setUnreadChatCount(0);
+  }, [roomCode, appMode]);
+
+  // Track unread chat messages arriving while the drawer is closed
+  useEffect(() => {
+    const activeMsgs = appMode === 'online' && onlineRoom ? onlineMessages : localMessages;
+    if (chatOpen) {
+      lastSeenMsgCountRef.current = activeMsgs.length;
+      setUnreadChatCount(0);
+    } else if (activeMsgs.length > lastSeenMsgCountRef.current) {
+      setUnreadChatCount((c) => c + (activeMsgs.length - lastSeenMsgCountRef.current));
+      lastSeenMsgCountRef.current = activeMsgs.length;
+    } else if (activeMsgs.length < lastSeenMsgCountRef.current) {
+      lastSeenMsgCountRef.current = activeMsgs.length;
+      setUnreadChatCount(0);
+    }
+  }, [appMode, chatOpen, localMessages, onlineMessages, onlineRoom]);
+
+  const emitBotBanterLocal = useCallback(
+    (
+      context: BotChatContext,
+      playersList: PlayerConfig[],
+      statesList: PlayerRoundState[],
+      targetSeatIdx?: number,
+      chance = 0.65
+    ) => {
+      const bots = playersList.filter((p) => !p.isHuman);
+      if (bots.length === 0 || Math.random() > chance) return;
+      const bot = bots[Math.floor(Math.random() * bots.length)];
+      const otherPlayers = playersList.filter((p) => p.seatIndex !== bot.seatIndex);
+      const targetName =
+        targetSeatIdx !== undefined && playersList[targetSeatIdx]
+          ? playersList[targetSeatIdx].name
+          : otherPlayers[Math.floor(Math.random() * otherPlayers.length)]?.name;
+      const line = generateBotChatLine(
+        bot.botModule ?? 'random',
+        statesList[bot.seatIndex]?.roleId ?? null,
+        context,
+        targetName
+      );
+      if (!line) return;
+      schedule(() => {
+        setLocalMessages((prev) => [
+          ...prev.slice(-59),
+          {
+            id: `${Date.now()}_bot_${Math.random()}`,
+            senderUid: bot.id,
+            senderName: bot.name,
+            seatIndex: bot.seatIndex,
+            isBot: true,
+            text: line,
+            createdAtMs: Date.now(),
+          },
+        ]);
+      }, 650 + Math.floor(Math.random() * 850));
+    },
+    [schedule]
+  );
+
+  const emitBotBanterOnline = useCallback(
+    (
+      room: OnlineRoom,
+      context: BotChatContext,
+      targetSeatIdx?: number,
+      roleHint?: RoleId | null,
+      chance = 0.65
+    ) => {
+      if (!userProfile || room.hostUid !== userProfile.uid) return;
+      const bots = room.seats.filter((s) => s.isBot);
+      if (bots.length === 0 || Math.random() > chance) return;
+      const bot = bots[Math.floor(Math.random() * bots.length)];
+      const others = room.seats.filter((s) => !s.isEmpty && s.seatIndex !== bot.seatIndex);
+      const targetName =
+        targetSeatIdx !== undefined && room.seats[targetSeatIdx]
+          ? room.seats[targetSeatIdx].name
+          : others[Math.floor(Math.random() * others.length)]?.name;
+      const line = generateBotChatLine(
+        bot.botModule ?? 'random',
+        roleHint ?? room.revealedRoles[String(bot.seatIndex)]?.roleId ?? null,
+        context,
+        targetName
+      );
+      if (!line) return;
+      schedule(() => {
+        sendRoomChatMessage(
+          room.code,
+          userProfile.uid,
+          bot.name,
+          bot.seatIndex,
+          line,
+          true
+        ).catch(() => {});
+      }, 700 + Math.floor(Math.random() * 850));
+    },
+    [schedule, userProfile]
+  );
 
   const myOnlineSeatIndex = useMemo(() => {
     if (!onlineRoom || !userProfile) return -1;
@@ -388,9 +508,10 @@ export default function App() {
             tone: 'neutral',
           },
         }).catch(() => {});
+        emitBotBanterOnline({ ...room, seats: filledSeats }, 'draw', undefined, null, 0.72);
       }, 1600);
     },
-    [schedule, userProfile]
+    [emitBotBanterOnline, schedule, userProfile]
   );
 
   const onlineResolveAccusation = useCallback(
@@ -404,6 +525,13 @@ export default function App() {
       const wasCorrect = accusedIdx === thief.seatIndex;
       const stolenAmount = wasCorrect ? 0 : accuser.pointsOnChit;
       accuseCountsRef.current[accusedIdx] = (accuseCountsRef.current[accusedIdx] ?? 0) + 1;
+      botMemoryRef.current = updateBotMemoryRound(
+        botMemoryRef.current,
+        thief.seatIndex,
+        accusedIdx,
+        wasCorrect,
+        room.seats.length
+      );
 
       const revealedNext: Record<string, RevealedRoleInfo> = {};
       const results: RoundLedgerEntry['results'] = [];
@@ -478,11 +606,19 @@ export default function App() {
         speechOut
       );
 
+      emitBotBanterOnline(
+        { ...room, seats: updatedSeats, revealedRoles: revealedNext },
+        wasCorrect ? 'caught' : 'escaped',
+        thief.seatIndex,
+        null,
+        0.85
+      );
+
       schedule(() => {
         updateRoomByHost(room.code, { phase: 'round_summary' }).catch(() => {});
       }, 1900);
     },
-    [schedule]
+    [emitBotBanterOnline, schedule]
   );
 
   const onlineAdvanceChain = useCallback(
@@ -886,6 +1022,7 @@ export default function App() {
       }
 
       // WRONG GUESS! Both players SWAP roles & places!
+      botMemoryRef.current = updateBotMemorySwap(botMemoryRef.current, callerIdx, pickedIdx);
       delete nextRevealed[String(callerIdx)];
       nextRevealed[String(pickedIdx)] = {
         roleId: secA.roleId,
@@ -914,8 +1051,9 @@ export default function App() {
           tone: 'theft',
         },
       });
+      emitBotBanterOnline(room, 'swap', pickedIdx, null, 0.78);
     },
-    [schedule]
+    [emitBotBanterOnline, schedule]
   );
 
   // Host reacts to guest pendingAction intents AND executes bot turns automatically
@@ -985,7 +1123,12 @@ export default function App() {
               tellStyle: onlineRoom.tellsBySeat[String(s.seatIndex)] ?? 'calm',
             }));
           if (candidates.length > 0) {
-            const pick = chooseBotAccusation(callerSeat.botModule ?? 'random', candidates);
+            const pick = chooseBotChainGuess(
+              callerSeat.botModule ?? 'random',
+              onlineRoom.chainTargetRole,
+              candidates,
+              botMemoryRef.current
+            );
             const targetRole = onlineRoom.chainTargetRole;
             schedule(() => {
               onlineResolveChainGuess(onlineRoom, onlineRoom.activeSeatIndex, pick, targetRole).catch(
@@ -1016,7 +1159,11 @@ export default function App() {
               tellStyle: onlineRoom.tellsBySeat[String(s.seatIndex)] ?? 'calm',
               recentAccuseCount: accuseCountsRef.current[s.seatIndex] ?? 0,
             }));
-          const pick = chooseBotAccusation(accuserSeat.botModule ?? 'random', candidates);
+          const pick = chooseBotAccusation(
+            accuserSeat.botModule ?? 'random',
+            candidates,
+            botMemoryRef.current
+          );
           schedule(() => {
             if (pick >= 0) {
               onlineResolveAccusation(onlineRoom, onlineRoom.accuserSeatIndex, pick).catch(
@@ -1062,6 +1209,7 @@ export default function App() {
     setOnlineBusy(true);
     try {
       const code = await createOnlineRoom(userProfile, {
+        groupName: settings.groupName,
         playerCount: settings.playerCount,
         totalRounds: settings.totalRounds,
         pointPreset: settings.pointPreset,
@@ -1072,7 +1220,9 @@ export default function App() {
       });
       recordedMatchRoomRef.current = null;
       accuseCountsRef.current = {};
+      botMemoryRef.current = {};
       setRoomCode(code);
+      setShowGroupCreator(false);
       const url = new URL(window.location.href);
       url.searchParams.set('room', code);
       window.history.replaceState({}, '', url.toString());
@@ -1132,6 +1282,7 @@ export default function App() {
     try {
       hostActionLockRef.current = '';
       accuseCountsRef.current = {};
+      botMemoryRef.current = {};
       await onlineStartRound(onlineRoom, 1);
     } catch (err) {
       setOnlineError(err instanceof Error ? err.message : 'Failed to start match.');
@@ -1143,6 +1294,8 @@ export default function App() {
   const handleLeaveOnlineRoom = () => {
     setRoomCode(null);
     setOnlineRoom(null);
+    setOnlineMessages([]);
+    setChatOpen(false);
     setMySecret(null);
     setLocalPeekingOnline(false);
     const url = new URL(window.location.href);
@@ -1304,9 +1457,10 @@ export default function App() {
           text: 'Every player grabs one folded slip from the velvet cloth.',
           tone: 'neutral',
         });
+        emitBotBanterLocal('draw', activeSettings.players, newStates, undefined, 0.72);
       }, 1550);
     },
-    [clearTimers, schedule]
+    [clearTimers, emitBotBanterLocal, schedule]
   );
 
   const handleStartLocalMatch = () => {
@@ -1317,7 +1471,9 @@ export default function App() {
     });
     setTotals(initTotals);
     setHistory([]);
+    setLocalMessages([]);
     accuseCountsRef.current = {};
+    botMemoryRef.current = {};
     setShowScoreboard(false);
     setShowRules(false);
     setDockCollapsed(false);
@@ -1418,6 +1574,13 @@ export default function App() {
       const policeIdx = findSeatByRole(statesSnapshot, 'police');
       const wasCorrect = accusedIdx === thiefIdx;
       const stolenAmount = wasCorrect ? 0 : statesSnapshot[accuserIdx].pointsOnChit;
+      botMemoryRef.current = updateBotMemoryRound(
+        botMemoryRef.current,
+        thiefIdx,
+        accusedIdx,
+        wasCorrect,
+        statesSnapshot.length
+      );
 
       const updatedStates: PlayerRoundState[] = statesSnapshot.map((rs, idx) => {
         if (wasCorrect) {
@@ -1492,9 +1655,16 @@ export default function App() {
         return next;
       });
 
+      emitBotBanterLocal(
+        wasCorrect ? 'caught' : 'escaped',
+        settings.players,
+        updatedStates,
+        thiefIdx,
+        0.85
+      );
       schedule(() => setPhase('round_summary'), 1900);
     },
-    [clearTimers, emitBurst, findSeatByRole, roundNumber, schedule, settings.players]
+    [clearTimers, emitBotBanterLocal, emitBurst, findSeatByRole, roundNumber, schedule, settings.players]
   );
 
   const enterLocalAccusation = useCallback(
@@ -1518,6 +1688,7 @@ export default function App() {
           subtext: 'Watch micro-reactions before you point.',
           tone: 'alert',
         });
+        emitBotBanterLocal('accusation', settings.players, statesSnapshot, undefined, 0.72);
       } else {
         const mod = accuserPlayer.botModule ?? 'random';
         setSpeech({
@@ -1528,6 +1699,7 @@ export default function App() {
           subtext: BOT_MODULES[mod].description,
           tone: 'alert',
         });
+        emitBotBanterLocal('accusation', settings.players, statesSnapshot, undefined, 0.55);
         const candidates = statesSnapshot
           .map((rs, idx) => ({
             seatIndex: idx,
@@ -1536,12 +1708,12 @@ export default function App() {
           }))
           .filter((c) => !statesSnapshot[c.seatIndex].revealed && c.seatIndex !== accuserIdx);
         schedule(() => {
-          const picked = chooseBotAccusation(mod, candidates);
+          const picked = chooseBotAccusation(mod, candidates, botMemoryRef.current);
           if (picked >= 0) resolveLocalAccusation(accuserIdx, picked, statesSnapshot);
         }, 1650);
       }
     },
-    [resolveLocalAccusation, schedule, settings.players]
+    [emitBotBanterLocal, resolveLocalAccusation, schedule, settings.players]
   );
 
   const resolveLocalChainGuess = useCallback(
@@ -1618,6 +1790,7 @@ export default function App() {
       }
 
       // WRONG GUESS! Both players SWAP roles & places!
+      botMemoryRef.current = updateBotMemorySwap(botMemoryRef.current, callerIdx, pickedIdx);
       const swappedStates = statesSnapshot.map((rs, i) => {
         if (i === callerIdx) {
           return {
@@ -1656,9 +1829,11 @@ export default function App() {
         subtext: `${pickedName} is now ${callerDef.englishName} and guesses the ${targetDef.englishName}!`,
         tone: 'theft',
       });
+      emitBotBanterLocal('swap', settings.players, swappedStates, pickedIdx, 0.78);
     },
     [
       clearTimers,
+      emitBotBanterLocal,
       emitBurst,
       enterLocalAccusation,
       extraRevealQueue.length,
@@ -1688,7 +1863,12 @@ export default function App() {
     if (candidates.length === 0) return;
 
     const id = schedule(() => {
-      const picked = chooseBotAccusation(callerPlayer.botModule ?? 'random', candidates);
+      const picked = chooseBotChainGuess(
+        callerPlayer.botModule ?? 'random',
+        chainTargetRole,
+        candidates,
+        botMemoryRef.current
+      );
       if (picked >= 0) {
         resolveLocalChainGuess(activeSeatIndex, picked, chainTargetRole, roundStates);
       }
@@ -2216,7 +2396,7 @@ export default function App() {
         <header className="fixed top-0 left-0 right-0 z-20 flex items-center justify-between gap-4 px-5 py-3 pointer-events-none">
           <div className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2 rounded-lg bg-[#140f19]/88 border border-[#d4a24c]/28">
             <span className="font-display text-sm sm:text-base font-bold text-[#f5efe2] whitespace-nowrap">
-              Royal Chits
+              {inOnlineMatch ? (onlineRoom?.groupName || 'Royal Chits') : settings.groupName}
             </span>
             <span className="text-[#6d6152]" aria-hidden="true">·</span>
             <span className="text-xs font-mono tabular-nums text-[#ecc372] whitespace-nowrap">
@@ -2329,7 +2509,7 @@ export default function App() {
         )}
 
       {/* Lobbies: Online Rooms vs Local Table */}
-      {appMode === 'online' && (!onlineRoom || onlineRoom.status === 'lobby') && (
+      {!showGroupCreator && appMode === 'online' && (!onlineRoom || onlineRoom.status === 'lobby') && (
         <OnlineRoomModal
           authReady={authReady}
           userProfile={userProfile}
@@ -2346,6 +2526,10 @@ export default function App() {
             setAppMode('local');
             setPhase('lobby');
           }}
+          onOpenGroupCreator={() => {
+            setOnlineError('');
+            setShowGroupCreator(true);
+          }}
           onChangeCount={handleChangePlayerCount}
           onUpdateSettings={handleUpdateSettings}
           onCreateRoom={handleCreateOnlineRoom}
@@ -2359,7 +2543,7 @@ export default function App() {
         />
       )}
 
-      {appMode === 'local' && phase === 'lobby' && (
+      {!showGroupCreator && appMode === 'local' && phase === 'lobby' && (
         <LobbyModal
           settings={settings}
           onChangeCount={handleChangePlayerCount}
@@ -2367,9 +2551,36 @@ export default function App() {
           onUpdatePlayer={handleUpdatePlayer}
           onRandomizeBotModules={handleRandomizeBotModules}
           onStartMatch={handleStartLocalMatch}
+          onOpenGroupCreator={() => setShowGroupCreator(true)}
           onSwitchToOnline={() => setAppMode('online')}
           onOpenRules={() => setShowRules(true)}
           onOpenLeaderboard={() => setShowLeaderboard(true)}
+        />
+      )}
+
+      {/* Separate Dedicated Group Creator Page */}
+      {showGroupCreator && (
+        <GroupCreatorPage
+          mode={appMode}
+          settings={settings}
+          busy={onlineBusy}
+          error={onlineError}
+          onChangeCount={handleChangePlayerCount}
+          onUpdateSettings={handleUpdateSettings}
+          onUpdatePlayer={handleUpdatePlayer}
+          onRandomizeBotModules={handleRandomizeBotModules}
+          onConfirmAndReturn={() => {
+            if (appMode === 'online') {
+              handleCreateOnlineRoom();
+            } else {
+              sound.playClick();
+              setShowGroupCreator(false);
+            }
+          }}
+          onBackToLobby={() => {
+            setOnlineError('');
+            setShowGroupCreator(false);
+          }}
         />
       )}
 
@@ -2727,6 +2938,94 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Parlor Bluff Chat & Emoji Drawer (Active Matches + Live Waiting Lobby) */}
+      {(stagePhase !== 'lobby' || (appMode === 'online' && Boolean(onlineRoom))) && !showGroupCreator && (
+        <ParlorChat
+          isOpen={chatOpen}
+          messages={appMode === 'online' && onlineRoom ? onlineMessages : localMessages}
+          currentUserUid={
+            appMode === 'online' && userProfile ? userProfile.uid : settings.players[0]?.id || 'p1'
+          }
+          unreadCount={unreadChatCount}
+          disabled={appMode === 'online' && (!onlineRoom || !userProfile)}
+          onToggleOpen={() => {
+            setChatOpen((open) => {
+              const next = !open;
+              if (next) setUnreadChatCount(0);
+              return next;
+            });
+          }}
+          onSendMessage={(text) => {
+            if (appMode === 'online' && onlineRoom && userProfile) {
+              sendRoomChatMessage(
+                onlineRoom.code,
+                userProfile.uid,
+                userProfile.displayName,
+                myOnlineSeatIndex,
+                text,
+                false
+              ).catch(console.error);
+            } else {
+              const sender = settings.players.find((p) => p.isHuman) || settings.players[0];
+              setLocalMessages((prev) => [
+                ...prev.slice(-59),
+                {
+                  id: `${Date.now()}_${Math.random()}`,
+                  senderUid: sender.id,
+                  senderName: sender.name,
+                  seatIndex: sender.seatIndex,
+                  isBot: false,
+                  text,
+                  createdAtMs: Date.now(),
+                },
+              ]);
+              // Prompt a playful bot reply in local mode sometimes!
+              const bots = settings.players.filter((p) => !p.isHuman);
+              if (bots.length > 0 && Math.random() < 0.72) {
+                const bot = bots[Math.floor(Math.random() * bots.length)];
+                const rs = roundStates[bot.seatIndex];
+                const ctx: BotChatContext =
+                  phase === 'accusation' ? 'accusation' : chainTargetRole ? 'guess_turn' : 'draw';
+                const line = generateBotChatLine(
+                  bot.botModule ?? 'random',
+                  rs?.roleId ?? null,
+                  ctx,
+                  sender.name
+                );
+                if (line) {
+                  schedule(() => {
+                    setLocalMessages((prev) => [
+                      ...prev.slice(-59),
+                      {
+                        id: `${Date.now()}_bot_${Math.random()}`,
+                        senderUid: bot.id,
+                        senderName: bot.name,
+                        seatIndex: bot.seatIndex,
+                        isBot: true,
+                        text: line,
+                        createdAtMs: Date.now(),
+                      },
+                    ]);
+                  }, 950 + Math.floor(Math.random() * 900));
+                }
+              }
+            }
+          }}
+        />
+      )}
+
+      {/* Subtle Creator Portfolio Credit during active 3D play */}
+      {stagePhase !== 'lobby' && !showGroupCreator && (
+        <a
+          href="https://karthikeyang.vercel.app"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="fixed bottom-3 left-4 z-20 text-[10px] text-[#a99b84]/85 hover:text-[#ecc372] transition-colors whitespace-nowrap"
+        >
+          Created by Karthikeyan G
+        </a>
       )}
 
       {/* Modals */}

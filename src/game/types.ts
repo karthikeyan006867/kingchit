@@ -106,6 +106,7 @@ export interface SwapEvent {
 }
 
 export interface GameSettings {
+  groupName: string;
   playerCount: number; // 4 to 8
   totalRounds: number; // 3, 5, 10, 15
   pointPreset: PointPresetId;
@@ -115,6 +116,16 @@ export interface GameSettings {
   botFillMode: BotModuleId;
   players: PlayerConfig[];
   soundEnabled: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  seatIndex: number;
+  isBot: boolean;
+  text: string;
+  createdAtMs: number;
 }
 
 export interface SpeechCallout {
@@ -173,6 +184,7 @@ export interface RevealedRoleInfo {
 
 export interface OnlineRoom {
   code: string;
+  groupName?: string;
   hostUid: string;
   status: 'lobby' | 'playing' | 'finished';
   phase: Exclude<GamePhase, 'peek_handoff'>;

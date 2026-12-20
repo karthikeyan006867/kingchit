@@ -1,5 +1,6 @@
 import { User } from 'firebase/auth';
 import {
+  addDoc,
   collection,
   doc,
   getDoc,
@@ -16,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { BOT_ROSTER_NAMES, BotModuleId, resolveBotModule } from '../game/botBrain';
 import {
+  ChatMessage,
   ExtraRoleBehavior,
   OnlineRoom,
   OnlineSeat,
@@ -198,6 +200,7 @@ export async function fetchUserActiveRooms(uid: string): Promise<OnlineRoom[]> {
 // --- Room Creation, Joining, Bot Backfill ---
 
 export interface CreateRoomOptions {
+  groupName: string;
   playerCount: number;
   totalRounds: number;
   pointPreset: PointPresetId;
@@ -241,8 +244,10 @@ export async function createOnlineRoom(
     }
   }
 
+  const cleanGroupName = opts.groupName.trim().slice(0, 32) || `${host.displayName}'s Group`.slice(0, 32);
   const roomPayload = {
     code,
+    groupName: cleanGroupName,
     hostUid: host.uid,
     status: 'lobby',
     phase: 'lobby',
@@ -621,6 +626,65 @@ export function subscribeToMySecret(
     (error) => {
       // Non-fatal if round hasn't dealt yet
       console.warn('Secret subscription warning:', path, error.message);
+    }
+  );
+}
+
+// --- Real-Time Parlor Bluff Chat ---
+
+export async function sendRoomChatMessage(
+  code: string,
+  senderUid: string,
+  senderName: string,
+  seatIndex: number,
+  text: string,
+  isBot = false
+): Promise<void> {
+  const cleanText = text.trim().slice(0, 180);
+  if (!cleanText) return;
+  const cleanName = senderName.trim().slice(0, 32) || 'Player';
+  const safeSeat = Math.max(-1, Math.min(7, Math.floor(seatIndex)));
+  const path = `rooms/${code}/messages`;
+  try {
+    await addDoc(collection(db, 'rooms', code, 'messages'), {
+      senderUid,
+      senderName: cleanName,
+      seatIndex: safeSeat,
+      isBot: Boolean(isBot),
+      text: cleanText,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeToRoomMessages(
+  code: string,
+  onData: (messages: ChatMessage[]) => void
+): () => void {
+  const path = `rooms/${code}/messages`;
+  const q = query(collection(db, path), orderBy('createdAt', 'asc'), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: ChatMessage[] = snap.docs.map((d) => {
+        const data = d.data();
+        const ts = data.createdAt as { toMillis?: () => number } | null;
+        return {
+          id: d.id,
+          senderUid: String(data.senderUid || ''),
+          senderName: String(data.senderName || 'Player'),
+          seatIndex: Number.isInteger(data.seatIndex) ? data.seatIndex : -1,
+          isBot: Boolean(data.isBot),
+          text: String(data.text || ''),
+          createdAtMs: ts?.toMillis ? ts.toMillis() : Date.now(),
+        };
+      });
+      onData(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
     }
   );
 }

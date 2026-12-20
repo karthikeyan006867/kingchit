@@ -14,6 +14,7 @@ interface LobbyModalProps {
   ) => void;
   onRandomizeBotModules: () => void;
   onStartMatch: () => void;
+  onOpenGroupCreator: () => void;
   onSwitchToOnline: () => void;
   onOpenRules: () => void;
   onOpenLeaderboard: () => void;
@@ -26,6 +27,7 @@ export function LobbyModal({
   onUpdatePlayer,
   onRandomizeBotModules,
   onStartMatch,
+  onOpenGroupCreator,
   onSwitchToOnline,
   onOpenRules,
   onOpenLeaderboard,
@@ -77,9 +79,12 @@ export function LobbyModal({
               Online Rooms
             </button>
           </div>
-          <span className="text-[11px] text-[#b8ac98] hidden sm:inline">
-            Live multiplayer &amp; Google sign-in available in Online Rooms
-          </span>
+          <button
+            onClick={onOpenGroupCreator}
+            className="px-3 py-1.5 rounded-lg border border-[#d4a24c]/35 bg-[#1e1526] hover:bg-[#2a1d36] text-xs font-medium text-[#e7c985] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Group Setup ({settings.groupName})
+          </button>
         </div>
 
         {/* Body */}
@@ -361,9 +366,9 @@ export function LobbyModal({
         </div>
 
         {/* Footer CTA */}
-        <div className="px-6 py-4 border-t border-[#d4a24c]/20 flex items-center justify-between gap-4 bg-[#100b14]/85">
+        <div className="px-6 py-4 border-t border-[#d4a24c]/20 flex flex-wrap items-center justify-between gap-4 bg-[#100b14]/85">
           <div className="text-xs text-[#b8ac98] tabular-nums">
-            {settings.totalRounds} rounds · {settings.ruleVariant === 'chain' ? 'Chain Rule (Police guesses)' : 'Direct Guess (Minister guesses)'}
+            {settings.groupName} · {settings.totalRounds} rounds · {settings.swapOnWrongGuess ? 'Guess & Swap' : 'Auto Reveal'}
           </div>
           <button
             onClick={onStartMatch}
@@ -372,6 +377,17 @@ export function LobbyModal({
             <Play className="w-4 h-4 fill-current" />
             Start Local Match
           </button>
+        </div>
+        <div className="px-6 py-2 bg-[#0d0911] border-t border-white/5 text-center text-[11px] text-[#9d917e]">
+          Created by{' '}
+          <a
+            href="https://karthikeyang.vercel.app"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[#e7c985] hover:underline font-medium"
+          >
+            Karthikeyan G
+          </a>
         </div>
       </div>
     </div>

@@ -107,6 +107,11 @@
           "maxLength": 6,
           "pattern": "^[A-Z0-9]{6}$"
         },
+        "groupName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
         "hostUid": {
           "type": "string",
           "minLength": 1,
@@ -317,6 +322,40 @@
         }
       },
       "required": ["roundNumber", "accuserSeatIndex", "accusedSeatIndex", "thiefSeatIndex", "wasCorrect", "stolenAmount", "results", "createdAt"]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Immutable bluff chat message or emoji taunt inside a live parlor room.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "seatIndex": {
+          "type": "integer"
+        },
+        "isBot": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["senderUid", "senderName", "seatIndex", "isBot", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -343,6 +382,10 @@
     "/rooms/{roomId}/rounds/{roundDocId}": {
       "schema": { "$ref": "#/entities/RoundLedger" },
       "description": "Immutable round-by-round score ledger for room members."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Immutable parlor bluff chat and emoji messages scoped to room members."
     }
   }
 }

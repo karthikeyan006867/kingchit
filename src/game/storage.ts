@@ -22,6 +22,7 @@ export function buildDefaultPlayers(count: number): PlayerConfig[] {
 
 export function getDefaultSettings(): GameSettings {
   return {
+    groupName: 'Royal Parlor',
     playerCount: 5,
     totalRounds: 10,
     pointPreset: 'standard',
@@ -72,6 +73,7 @@ export function loadSettings(): GameSettings {
     }
 
     return {
+      groupName: String(parsed.groupName || 'Royal Parlor').trim().slice(0, 32) || 'Royal Parlor',
       playerCount: count,
       totalRounds: [3, 5, 10, 15].includes(Number(parsed.totalRounds)) ? Number(parsed.totalRounds) : 10,
       pointPreset: parsed.pointPreset === 'high_stakes' ? 'high_stakes' : 'standard',
