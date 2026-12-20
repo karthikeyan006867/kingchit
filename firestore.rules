@@ -82,8 +82,9 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'code', 'hostUid', 'status', 'phase', 'playerCount', 'totalRounds',
-          'pointPreset', 'ruleVariant', 'extraRoleBehavior', 'botFillMode',
+          'pointPreset', 'ruleVariant', 'swapOnWrongGuess', 'extraRoleBehavior', 'botFillMode',
           'roundNumber', 'activeSeatIndex', 'accuserSeatIndex', 'accusedSeatIndex',
+          'chainTargetRole', 'eliminatedSeatIndices', 'swapEvent',
           'lastJudgmentCorrect', 'lastStolenAmount', 'memberUids', 'seats',
           'revealedRoles', 'extraRevealQueue', 'tellsBySeat', 'speech',
           'pendingAccusedSeatIndex', 'pendingActionType', 'pendingActionByUid',
@@ -101,12 +102,16 @@ service cloud.firestore {
         data.totalRounds is int && data.totalRounds >= 3 && data.totalRounds <= 15 &&
         data.pointPreset in ['standard', 'high_stakes'] &&
         data.ruleVariant in ['chain', 'direct'] &&
+        (!('swapOnWrongGuess' in data) || data.swapOnWrongGuess is bool) &&
         data.extraRoleBehavior in ['reveal_chain', 'stay_hidden'] &&
         data.botFillMode in ['random', 'cautious', 'bluffer', 'analyst'] &&
         data.roundNumber is int && data.roundNumber >= 0 && data.roundNumber <= 20 &&
         data.activeSeatIndex is int && data.activeSeatIndex >= -1 && data.activeSeatIndex <= 7 &&
         data.accuserSeatIndex is int && data.accuserSeatIndex >= -1 && data.accuserSeatIndex <= 7 &&
         data.accusedSeatIndex is int && data.accusedSeatIndex >= -1 && data.accusedSeatIndex <= 7 &&
+        (!('chainTargetRole' in data) || data.chainTargetRole == null || data.chainTargetRole in ['king', 'queen', 'minister', 'police', 'thief', 'judge', 'doctor', 'soldier']) &&
+        (!('eliminatedSeatIndices' in data) || (data.eliminatedSeatIndices is list && data.eliminatedSeatIndices.size() <= 8)) &&
+        (!('swapEvent' in data) || data.swapEvent == null || data.swapEvent is map) &&
         (!('lastJudgmentCorrect' in data) || data.lastJudgmentCorrect == null || data.lastJudgmentCorrect is bool) &&
         data.lastStolenAmount is int && data.lastStolenAmount >= 0 && data.lastStolenAmount <= 100000 &&
         data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 8 && data.memberUids[0] is string &&
@@ -116,7 +121,7 @@ service cloud.firestore {
         data.tellsBySeat is map &&
         (!('speech' in data) || data.speech == null || data.speech is map) &&
         (!('pendingAccusedSeatIndex' in data) || (data.pendingAccusedSeatIndex is int && data.pendingAccusedSeatIndex >= -1 && data.pendingAccusedSeatIndex <= 7)) &&
-        (!('pendingActionType' in data) || data.pendingActionType == null || data.pendingActionType in ['none', 'accuse', 'advance']) &&
+        (!('pendingActionType' in data) || data.pendingActionType == null || data.pendingActionType in ['none', 'guess', 'accuse', 'advance']) &&
         (!('pendingActionByUid' in data) || data.pendingActionByUid == null || (data.pendingActionByUid is string && data.pendingActionByUid.size() <= 128)) &&
         data.updatedAt == request.time;
     }
@@ -209,12 +214,13 @@ service cloud.firestore {
         incoming().code == existing().code &&
         incoming().hostUid == existing().hostUid &&
         incoming().createdAt == existing().createdAt && (
-          // Action 1: Host drives game configuration, chain reveals, and scoring
+          // Action 1: Host drives game configuration, chain reveals, swaps, and scoring
           (existing().hostUid == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'phase', 'playerCount', 'totalRounds', 'pointPreset',
-              'ruleVariant', 'extraRoleBehavior', 'botFillMode', 'roundNumber',
+              'ruleVariant', 'swapOnWrongGuess', 'extraRoleBehavior', 'botFillMode', 'roundNumber',
               'activeSeatIndex', 'accuserSeatIndex', 'accusedSeatIndex',
+              'chainTargetRole', 'eliminatedSeatIndices', 'swapEvent',
               'lastJudgmentCorrect', 'lastStolenAmount', 'memberUids', 'seats',
               'revealedRoles', 'extraRevealQueue', 'tellsBySeat', 'speech',
               'pendingAccusedSeatIndex', 'pendingActionType', 'pendingActionByUid',

@@ -9,7 +9,9 @@ import {
   PlayerConfig,
   PlayerRoundState,
   PointPresetId,
+  RoleId,
   ScreenAnchor,
+  SwapEvent,
 } from '../game/types';
 import { CharacterRig, buildCharacterSeat } from '../scene/buildCharacter';
 import { ChitRig, buildChit } from '../scene/buildChit';
@@ -34,6 +36,8 @@ export interface StageStateProps {
   cameraPreset: CameraPreset;
   cameraResetSignal: number;
   selectableSeatIndices: number[];
+  eliminatedSeatIndices: number[];
+  swapEvent: SwapEvent | null;
   burstRequest: BurstRequest | null;
   lastJudgmentCorrect: boolean | null;
   onSeatClick: (seatIndex: number) => void;
@@ -64,14 +68,18 @@ export function RoyalTableStage(props: StageStateProps) {
 
   // Store imperative handle methods across React renders
   const syncSeatsRef = useRef<(() => void) | null>(null);
+  const syncChitRoleRef = useRef<((seatIndex: number, roleId: RoleId) => void) | null>(null);
+  const triggerSwapRef = useRef<((fromSeat: number, toSeat: number) => void) | null>(null);
   const triggerCameraGoalRef = useRef<((pos: THREE.Vector3, look: THREE.Vector3) => void) | null>(null);
   const spawnBurstRef = useRef<((req: BurstRequest) => void) | null>(null);
   const tossResetRef = useRef<(() => void) | null>(null);
   const lastBurstIdRef = useRef<number>(-1);
+  const lastSwapIdRef = useRef<number>(-1);
   const lastPhaseRef = useRef<GamePhase>(props.phase);
   const lastCameraSignalRef = useRef<number>(props.cameraResetSignal);
   const lastPresetRef = useRef<CameraPreset>(props.cameraPreset);
   const lastSeatKeyRef = useRef<string>('');
+  const lastChitRolesRef = useRef<string>('');
 
   // One-time Three.js scene initialization
   useEffect(() => {
@@ -188,6 +196,7 @@ export function RoyalTableStage(props: StageStateProps) {
     let seatRigs: CharacterRig[] = [];
     let chitRigs: ChitRig[] = [];
     let hitboxes: THREE.Mesh[] = [];
+    let activeSwapAnim: { fromSeat: number; toSeat: number; startTime: number; duration: number } | null = null;
     const bursts: BurstParticle[] = [];
     const burstGeo = new THREE.OctahedronGeometry(0.055, 0);
 
@@ -249,6 +258,40 @@ export function RoyalTableStage(props: StageStateProps) {
     };
 
     syncSeatsRef.current = rebuildSeatsAndChits;
+
+    // Rebuild a single chit's canvas face in-place when its online role becomes revealed or swapped
+    syncChitRoleRef.current = (seatIndex: number, roleId: RoleId) => {
+      const old = chitRigs[seatIndex];
+      const s = stateRef.current;
+      if (!old) return;
+      const next = buildChit(seatIndex, roleId, s.pointPreset, maxAniso, isSoftwareGl);
+      next.root.position.copy(old.root.position);
+      next.root.rotation.copy(old.root.rotation);
+      next.root.scale.copy(old.root.scale);
+      next.scatterPos.copy(old.scatterPos);
+      next.scatterYaw = old.scatterYaw;
+      next.leftFlapPivot.rotation.copy(old.leftFlapPivot.rotation);
+      next.rightFlapPivot.rotation.copy(old.rightFlapPivot.rotation);
+      chitsGroup.remove(old.root);
+      old.dispose();
+      chitsGroup.add(next.root);
+      chitRigs[seatIndex] = next;
+    };
+
+    // Physically swap two chits across the 3D table with opposite high parabolic arcs!
+    triggerSwapRef.current = (fromSeat: number, toSeat: number) => {
+      const a = chitRigs[fromSeat];
+      const b = chitRigs[toSeat];
+      if (!a || !b) return;
+      chitRigs[fromSeat] = b;
+      chitRigs[toSeat] = a;
+      activeSwapAnim = { fromSeat, toSeat, startTime: elapsed, duration: 0.95 };
+      if (spawnBurstRef.current) {
+        spawnBurstRef.current({ id: Date.now(), seatIndex: fromSeat, colorHex: '#d94848', count: 18 });
+        spawnBurstRef.current({ id: Date.now() + 1, seatIndex: toSeat, colorHex: '#f5ca60', count: 22 });
+      }
+    };
+
     rebuildSeatsAndChits();
     lastSeatKeyRef.current = stateRef.current.players.map((p) => `${p.id}:${p.lookIndex}`).join('|');
 
@@ -612,6 +655,11 @@ export function RoyalTableStage(props: StageStateProps) {
         rig.rightArmGroup.rotation.z = THREE.MathUtils.damp(rig.rightArmGroup.rotation.z, rightArmRoll, dampRate, dt);
 
         // Floor ring & place mat glow coloring
+        const isSwapFlash =
+          activeSwapAnim !== null &&
+          elapsed - activeSwapAnim.startTime < activeSwapAnim.duration &&
+          (activeSwapAnim.fromSeat === idx || activeSwapAnim.toSeat === idx);
+        const isEliminated = s.eliminatedSeatIndices.includes(idx) && !rs?.revealed;
         let ringColorHex = '#d4a24c';
         let ringEmissive = 0.14;
         let matOpacity = 0.12;
@@ -619,6 +667,10 @@ export function RoyalTableStage(props: StageStateProps) {
           ringColorHex = '#f7ca5a';
           ringEmissive = 1.6;
           matOpacity = 0.65;
+        } else if (isSwapFlash) {
+          ringColorHex = activeSwapAnim?.toSeat === idx ? '#f5ca60' : '#e0534f';
+          ringEmissive = 1.95;
+          matOpacity = 0.72;
         } else if (isHovered) {
           ringColorHex = '#ff6d5a';
           ringEmissive = 1.8;
@@ -631,6 +683,10 @@ export function RoyalTableStage(props: StageStateProps) {
           ringColorHex = ROLE_DEFS[rs.roleId].accentHex;
           ringEmissive = isActiveSpeaker ? 1.45 : 0.65;
           matOpacity = isActiveSpeaker ? 0.52 : 0.3;
+        } else if (isEliminated) {
+          ringColorHex = '#6c7a89';
+          ringEmissive = 0.12;
+          matOpacity = 0.08;
         } else if (isActiveSpeaker) {
           ringColorHex = '#ecc372';
           ringEmissive = 1.0;
@@ -726,7 +782,36 @@ export function RoyalTableStage(props: StageStateProps) {
             scale = isHovered ? 1.15 : 1.0;
           }
 
-          const moveLambda = s.phase === 'shuffle_toss' ? 16 : 6.2;
+          // Dramatic dual-arc flight while two players swap places/chits!
+          const swapProgress =
+            activeSwapAnim && (activeSwapAnim.fromSeat === idx || activeSwapAnim.toSeat === idx)
+              ? (elapsed - activeSwapAnim.startTime) / activeSwapAnim.duration
+              : -1;
+          if (swapProgress >= 0 && swapProgress <= 1 && activeSwapAnim) {
+            const fromRig = seatRigs[activeSwapAnim.fromSeat];
+            const toRig = seatRigs[activeSwapAnim.toSeat];
+            if (fromRig && toRig) {
+              const goingToB = activeSwapAnim.toSeat === idx;
+              const startPos = goingToB ? fromRig.chitSeatPos : toRig.chitSeatPos;
+              const endPos = goingToB ? toRig.chitSeatPos : fromRig.chitSeatPos;
+              const ease = swapProgress < 0.5
+                ? 2 * swapProgress * swapProgress
+                : 1 - Math.pow(-2 * swapProgress + 2, 2) / 2;
+              const arcHeight = Math.sin(ease * Math.PI) * 1.15;
+              const sideDir = goingToB ? 1 : -1;
+              _v3A.set(endPos.x - startPos.x, 0, endPos.z - startPos.z).normalize();
+              const perpX = -_v3A.z * sideDir * Math.sin(ease * Math.PI) * 0.52;
+              const perpZ = _v3A.x * sideDir * Math.sin(ease * Math.PI) * 0.52;
+              tx = THREE.MathUtils.lerp(startPos.x, endPos.x, ease) + perpX;
+              tz = THREE.MathUtils.lerp(startPos.z, endPos.z, ease) + perpZ;
+              ty = envRig.tableTopY + 0.14 + arcHeight;
+              rotY = ease * Math.PI * 2 * sideDir;
+              rotZ = Math.sin(ease * Math.PI) * 0.4 * sideDir;
+              scale = 1.28 + Math.sin(ease * Math.PI) * 0.25;
+            }
+          }
+
+          const moveLambda = s.phase === 'shuffle_toss' || (swapProgress >= 0 && swapProgress <= 1) ? 20 : 6.2;
           chit.root.position.x = THREE.MathUtils.damp(chit.root.position.x, tx, moveLambda, dt);
           chit.root.position.y = THREE.MathUtils.damp(chit.root.position.y, ty, moveLambda, dt);
           chit.root.position.z = THREE.MathUtils.damp(chit.root.position.z, tz, moveLambda, dt);
@@ -742,6 +827,10 @@ export function RoyalTableStage(props: StageStateProps) {
           chit.rightFlapPivot.rotation.z = THREE.MathUtils.damp(chit.rightFlapPivot.rotation.z, foldAngle, 7.5, dt);
         }
       });
+
+      if (activeSwapAnim && elapsed - activeSwapAnim.startTime > activeSwapAnim.duration) {
+        activeSwapAnim = null;
+      }
 
       // Update celebration burst particles
       for (let i = bursts.length - 1; i >= 0; i--) {
@@ -813,6 +902,8 @@ export function RoyalTableStage(props: StageStateProps) {
         container.removeChild(renderer.domElement);
       }
       syncSeatsRef.current = null;
+      syncChitRoleRef.current = null;
+      triggerSwapRef.current = null;
       triggerCameraGoalRef.current = null;
       spawnBurstRef.current = null;
       tossResetRef.current = null;
@@ -834,8 +925,36 @@ export function RoyalTableStage(props: StageStateProps) {
     if (props.phase === 'shuffle_toss' && lastPhaseRef.current !== 'shuffle_toss') {
       syncSeatsRef.current?.();
       tossResetRef.current?.();
+      lastChitRolesRef.current = props.roundStates.map((r) => `${r.seatIndex}:${r.roleId}`).join('|');
+      return;
     }
-  }, [props.phase, props.roundStates, props.pointPreset]);
+
+    // Trigger 3D flying chit swap BEFORE rebuilding any changed role textures
+    if (props.swapEvent && props.swapEvent.id !== lastSwapIdRef.current) {
+      lastSwapIdRef.current = props.swapEvent.id;
+      triggerSwapRef.current?.(props.swapEvent.fromSeat, props.swapEvent.toSeat);
+      // Update textures cleanly for the swapped roles after array swap
+      const rsA = props.roundStates[props.swapEvent.fromSeat];
+      const rsB = props.roundStates[props.swapEvent.toSeat];
+      if (rsA) syncChitRoleRef.current?.(props.swapEvent.fromSeat, rsA.roleId);
+      if (rsB) syncChitRoleRef.current?.(props.swapEvent.toSeat, rsB.roleId);
+      lastChitRolesRef.current = props.roundStates.map((r) => `${r.seatIndex}:${r.roleId}`).join('|');
+      return;
+    }
+
+    // Keep online chit textures synced when a hidden role becomes revealed or known
+    const rolesKey = props.roundStates.map((r) => `${r.seatIndex}:${r.roleId}`).join('|');
+    if (rolesKey !== lastChitRolesRef.current && props.phase !== 'lobby') {
+      const prevParts = lastChitRolesRef.current.split('|');
+      props.roundStates.forEach((r, idx) => {
+        const cur = `${r.seatIndex}:${r.roleId}`;
+        if (prevParts[idx] !== cur) {
+          syncChitRoleRef.current?.(r.seatIndex, r.roleId);
+        }
+      });
+      lastChitRolesRef.current = rolesKey;
+    }
+  }, [props.phase, props.roundStates, props.pointPreset, props.swapEvent]);
 
   // React to camera preset changes or phase-based camera choreography
   useEffect(() => {
@@ -879,9 +998,15 @@ export function RoyalTableStage(props: StageStateProps) {
         props.activeSeatIndex >= 0
       ) {
         const angle = (props.activeSeatIndex / count) * Math.PI * 2 + Math.PI / 2;
-        // Look across the table straight at the speaker!
-        _targetCamPos.set(-Math.cos(angle) * 5.2, 3.3, -Math.sin(angle) * 5.2);
-        _targetLookAt.set(Math.cos(angle) * 1.4, 1.25, Math.sin(angle) * 1.4);
+        if (props.selectableSeatIndices.length > 0) {
+          // Elevated view behind caller so every suspect around the table is easy to pick
+          _targetCamPos.set(Math.cos(angle) * 5.8, 4.5, Math.sin(angle) * 5.8);
+          _targetLookAt.set(0, 1.15, 0);
+        } else {
+          // Dramatic look across the table straight at the speaker!
+          _targetCamPos.set(-Math.cos(angle) * 5.2, 3.3, -Math.sin(angle) * 5.2);
+          _targetLookAt.set(Math.cos(angle) * 1.4, 1.25, Math.sin(angle) * 1.4);
+        }
         triggerCameraGoalRef.current(_targetCamPos, _targetLookAt);
       } else if (props.phase === 'accusation' && props.accuserSeatIndex >= 0) {
         // Elevated detective overview behind accuser showing all suspects clearly

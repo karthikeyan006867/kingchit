@@ -62,6 +62,7 @@ import {
   ScreenAnchor,
   SeatSecretDoc,
   SpeechCallout,
+  SwapEvent,
   TellStyle,
   UserProfile,
 } from './game/types';
@@ -81,6 +82,7 @@ import {
   subscribeToMySecret,
   subscribeToRoom,
   subscribeToRoomRounds,
+  swapSeatsAndUpdateRoom,
   syncUserProfile,
   updateRoomByHost,
 } from './lib/roomService';
@@ -126,7 +128,12 @@ export default function App() {
   const [lastStolenAmount, setLastStolenAmount] = useState(0);
   const [pendingPeekQueue, setPendingPeekQueue] = useState<number[]>([]);
   const [extraRevealQueue, setExtraRevealQueue] = useState<number[]>([]);
+  const [chainTargetRole, setChainTargetRole] = useState<RoleId | null>(null);
+  const [eliminatedSeatIndices, setEliminatedSeatIndices] = useState<number[]>([]);
+  const [swapEvent, setSwapEvent] = useState<SwapEvent | null>(null);
   const [speech, setSpeech] = useState<SpeechCallout | null>(null);
+  const swapIdRef = useRef(1);
+  const lastOnlineSwapIdRef = useRef<number>(-1);
 
   // --- Online Multiplayer Room State ---
   const [roomCode, setRoomCode] = useState<string | null>(null);
@@ -305,6 +312,15 @@ export default function App() {
     }
   }, [appMode, emitBurst, onlineRoom, schedule, userProfile]);
 
+  // Play swap sound across every connected online client whenever a swapEvent arrives
+  useEffect(() => {
+    if (appMode !== 'online' || !onlineRoom?.swapEvent) return;
+    if (onlineRoom.swapEvent.id !== lastOnlineSwapIdRef.current) {
+      lastOnlineSwapIdRef.current = onlineRoom.swapEvent.id;
+      sound.playSwap();
+    }
+  }, [appMode, onlineRoom?.swapEvent]);
+
   // --- Online Room Host Engine Helpers ---
   const onlineStartRound = useCallback(
     async (room: OnlineRoom, nextRound: number) => {
@@ -343,6 +359,9 @@ export default function App() {
         activeSeatIndex: -1,
         accuserSeatIndex: -1,
         accusedSeatIndex: -1,
+        chainTargetRole: null,
+        eliminatedSeatIndices: [],
+        swapEvent: null,
         lastJudgmentCorrect: null,
         lastStolenAmount: 0,
         revealedRoles: {},
@@ -476,6 +495,8 @@ export default function App() {
         const king = findByRole('king');
         if (!king) return;
         const hasQueen = Boolean(findByRole('queen'));
+        const swapMode = room.swapOnWrongGuess !== false;
+        const targetRole: RoleId | null = swapMode ? (hasQueen ? 'queen' : 'minister') : null;
         nextRevealed[String(king.seatIndex)] = {
           roleId: 'king',
           pointsOnChit: king.pointsOnChit,
@@ -489,15 +510,23 @@ export default function App() {
           {
             phase: 'king_reveal',
             activeSeatIndex: king.seatIndex,
+            chainTargetRole: targetRole,
+            eliminatedSeatIndices: [],
             pendingActionType: 'none',
             pendingActionByUid: null,
             speech: {
               seatIndex: king.seatIndex,
               speakerName: room.seats[king.seatIndex]?.name || 'King',
               roleId: 'king',
-              text: hasQueen ? '“Who is my Queen?”' : '“Who is my Minister?”',
-              subtext: 'Raja reveals first and commands the chain.',
-              tone: 'royal',
+              text: targetRole
+                ? `“Who is my ${ROLE_DEFS[targetRole].englishName}?”`
+                : hasQueen
+                  ? '“Who is my Queen?”'
+                  : '“Who is my Minister?”',
+              subtext: targetRole
+                ? 'Choose a seated player — wrong guess swaps places!'
+                : 'Raja reveals first and commands the chain.',
+              tone: targetRole ? 'alert' : 'royal',
             },
           }
         );
@@ -603,7 +632,9 @@ export default function App() {
           pointsOnChit: minister.pointsOnChit,
           roundPoints: 0,
         };
-        const isDirect = room.ruleVariant === 'direct';
+        const isDirect = room.ruleVariant === 'direct' || room.playerCount === 4;
+        const swapTarget: RoleId | null =
+          room.swapOnWrongGuess !== false && !isDirect ? 'police' : null;
         await revealSeatAndUpdateRoom(
           room.code,
           minister.seatIndex,
@@ -612,6 +643,8 @@ export default function App() {
           {
             phase: 'minister_reveal',
             activeSeatIndex: minister.seatIndex,
+            chainTargetRole: swapTarget,
+            eliminatedSeatIndices: [],
             pendingActionType: 'none',
             pendingActionByUid: null,
             speech: {
@@ -621,7 +654,10 @@ export default function App() {
               text: isDirect
                 ? '“I am your Minister! Time to catch the Thief.”'
                 : '“I am your Minister! Who is my Police?”',
-              tone: 'royal',
+              subtext: swapTarget
+                ? 'Choose a seated player — wrong guess swaps places!'
+                : undefined,
+              tone: swapTarget ? 'alert' : 'royal',
             },
           }
         );
@@ -707,13 +743,203 @@ export default function App() {
     []
   );
 
+  const onlineResolveChainGuess = useCallback(
+    async (room: OnlineRoom, callerIdx: number, pickedIdx: number, targetRole: RoleId) => {
+      const secrets = await fetchAllSecretsAsHost(room.code);
+      const secA = secrets.find((s) => s.seatIndex === callerIdx);
+      const secB = secrets.find((s) => s.seatIndex === pickedIdx);
+      if (!secA || !secB) return;
+
+      const callerName = room.seats[callerIdx]?.name || 'Player';
+      const pickedName = room.seats[pickedIdx]?.name || 'Player';
+      const targetDef = ROLE_DEFS[targetRole];
+      const callerDef = ROLE_DEFS[secA.roleId];
+      const nextRevealed = { ...room.revealedRoles };
+
+      if (secB.roleId === targetRole) {
+        // RIGHT GUESS! Reveal target role and advance chain
+        nextRevealed[String(pickedIdx)] = {
+          roleId: secB.roleId,
+          pointsOnChit: secB.pointsOnChit,
+          roundPoints: 0,
+        };
+        const isDirect = room.ruleVariant === 'direct' || room.playerCount === 4;
+        if (targetRole === 'queen') {
+          await revealSeatAndUpdateRoom(
+            room.code,
+            pickedIdx,
+            nextRevealed[String(pickedIdx)],
+            nextRevealed,
+            {
+              phase: 'queen_reveal',
+              activeSeatIndex: pickedIdx,
+              chainTargetRole: room.extraRevealQueue.length > 0 ? null : 'minister',
+              eliminatedSeatIndices: [],
+              pendingAccusedSeatIndex: -1,
+              pendingActionType: 'none',
+              pendingActionByUid: null,
+              speech: {
+                seatIndex: pickedIdx,
+                speakerName: pickedName,
+                roleId: 'queen',
+                text: `Right! ${pickedName} is the Queen!`,
+                subtext:
+                  room.extraRevealQueue.length > 0
+                    ? 'Reveal extra roles next.'
+                    : `${pickedName} now chooses who is the Minister — wrong guess swaps places!`,
+                tone: 'success',
+              },
+            }
+          );
+          return;
+        }
+        if (targetRole === 'minister') {
+          await revealSeatAndUpdateRoom(
+            room.code,
+            pickedIdx,
+            nextRevealed[String(pickedIdx)],
+            nextRevealed,
+            {
+              phase: 'minister_reveal',
+              activeSeatIndex: pickedIdx,
+              chainTargetRole: isDirect ? null : 'police',
+              eliminatedSeatIndices: [],
+              pendingAccusedSeatIndex: -1,
+              pendingActionType: 'none',
+              pendingActionByUid: null,
+              speech: {
+                seatIndex: pickedIdx,
+                speakerName: pickedName,
+                roleId: 'minister',
+                text: `Right! ${pickedName} is the Minister!`,
+                subtext: isDirect
+                  ? `${pickedName} will now unmask the Thief.`
+                  : `${pickedName} now chooses who is the Police — wrong guess swaps places!`,
+                tone: 'success',
+              },
+            }
+          );
+          if (isDirect) {
+            schedule(() => {
+              updateRoomByHost(room.code, {
+                phase: 'accusation',
+                activeSeatIndex: pickedIdx,
+                accuserSeatIndex: pickedIdx,
+                accusedSeatIndex: -1,
+                chainTargetRole: null,
+                speech: {
+                  seatIndex: pickedIdx,
+                  speakerName: pickedName,
+                  roleId: 'minister',
+                  text: `${pickedName} must accuse the Thief!`,
+                  subtext: 'Click a seated suspect on the 3D table.',
+                  tone: 'alert',
+                },
+              }).catch(() => {});
+            }, 1250);
+          }
+          return;
+        }
+        if (targetRole === 'police') {
+          await revealSeatAndUpdateRoom(
+            room.code,
+            pickedIdx,
+            nextRevealed[String(pickedIdx)],
+            nextRevealed,
+            {
+              phase: 'police_reveal',
+              activeSeatIndex: pickedIdx,
+              chainTargetRole: null,
+              eliminatedSeatIndices: [],
+              pendingAccusedSeatIndex: -1,
+              pendingActionType: 'none',
+              pendingActionByUid: null,
+              speech: {
+                seatIndex: pickedIdx,
+                speakerName: pickedName,
+                roleId: 'police',
+                text: `Right! ${pickedName} is the Police!`,
+                subtext: `${pickedName} will now accuse the Thief.`,
+                tone: 'success',
+              },
+            }
+          );
+          schedule(() => {
+            updateRoomByHost(room.code, {
+              phase: 'accusation',
+              activeSeatIndex: pickedIdx,
+              accuserSeatIndex: pickedIdx,
+              accusedSeatIndex: -1,
+              chainTargetRole: null,
+              speech: {
+                seatIndex: pickedIdx,
+                speakerName: pickedName,
+                roleId: 'police',
+                text: `${pickedName} must accuse the Thief!`,
+                subtext: 'Click a seated suspect on the 3D table.',
+                tone: 'alert',
+              },
+            }).catch(() => {});
+          }, 1250);
+        }
+        return;
+      }
+
+      // WRONG GUESS! Both players SWAP roles & places!
+      delete nextRevealed[String(callerIdx)];
+      nextRevealed[String(pickedIdx)] = {
+        roleId: secA.roleId,
+        pointsOnChit: secA.pointsOnChit,
+        roundPoints: 0,
+      };
+      const prevElim = room.eliminatedSeatIndices ?? [];
+      const nextElim = prevElim.includes(callerIdx) ? prevElim : [...prevElim, callerIdx];
+      const nextSwapId = Date.now();
+      await swapSeatsAndUpdateRoom(room.code, callerIdx, secA, pickedIdx, secB, nextRevealed, {
+        activeSeatIndex: pickedIdx,
+        chainTargetRole: targetRole,
+        eliminatedSeatIndices: nextElim,
+        swapEvent: {
+          id: nextSwapId,
+          fromSeat: callerIdx,
+          toSeat: pickedIdx,
+          roleId: secA.roleId,
+        },
+        speech: {
+          seatIndex: pickedIdx,
+          speakerName: pickedName,
+          roleId: secA.roleId,
+          text: `Wrong! ${callerName} & ${pickedName} swapped!`,
+          subtext: `${pickedName} is now ${callerDef.englishName} and guesses the ${targetDef.englishName}!`,
+          tone: 'theft',
+        },
+      });
+    },
+    [schedule]
+  );
+
   // Host reacts to guest pendingAction intents AND executes bot turns automatically
   useEffect(() => {
     if (appMode !== 'online' || !onlineRoom || !isOnlineHost || onlineRoom.status !== 'playing') {
       return;
     }
 
-    // 1. Handle remote player intent
+    // 1. Handle remote player intents
+    if (onlineRoom.pendingActionType === 'guess' && onlineRoom.chainTargetRole) {
+      const targetIdx = onlineRoom.pendingAccusedSeatIndex ?? -1;
+      const lockKey = `guess:${onlineRoom.roundNumber}:${onlineRoom.activeSeatIndex}:${targetIdx}:${onlineRoom.swapEvent?.id ?? 0}`;
+      if (targetIdx >= 0 && hostActionLockRef.current !== lockKey) {
+        hostActionLockRef.current = lockKey;
+        onlineResolveChainGuess(
+          onlineRoom,
+          onlineRoom.activeSeatIndex,
+          targetIdx,
+          onlineRoom.chainTargetRole
+        ).catch(console.error);
+      }
+      return;
+    }
+
     if (onlineRoom.pendingActionType === 'accuse' && onlineRoom.phase === 'accusation') {
       const targetIdx = onlineRoom.pendingAccusedSeatIndex ?? -1;
       const lockKey = `accuse:${onlineRoom.roundNumber}:${targetIdx}`;
@@ -735,7 +961,44 @@ export default function App() {
       return;
     }
 
-    // 2. Host auto-drives BOT accusation using the bot's assigned strategy module!
+    // 2. Host auto-drives BOT guesses during King / Queen / Minister Guess & Swap chain!
+    if (
+      onlineRoom.chainTargetRole &&
+      ['king_reveal', 'queen_reveal', 'minister_reveal'].includes(onlineRoom.phase) &&
+      onlineRoom.activeSeatIndex >= 0
+    ) {
+      const callerSeat = onlineRoom.seats[onlineRoom.activeSeatIndex];
+      if (callerSeat?.isBot) {
+        const elim = onlineRoom.eliminatedSeatIndices ?? [];
+        const lockKey = `botGuess:${onlineRoom.roundNumber}:${onlineRoom.phase}:${onlineRoom.activeSeatIndex}:${elim.length}`;
+        if (hostActionLockRef.current !== lockKey) {
+          hostActionLockRef.current = lockKey;
+          const candidates = onlineRoom.seats
+            .filter(
+              (s) =>
+                s.seatIndex !== onlineRoom.activeSeatIndex &&
+                !onlineRoom.revealedRoles[String(s.seatIndex)] &&
+                !elim.includes(s.seatIndex)
+            )
+            .map((s) => ({
+              seatIndex: s.seatIndex,
+              tellStyle: onlineRoom.tellsBySeat[String(s.seatIndex)] ?? 'calm',
+            }));
+          if (candidates.length > 0) {
+            const pick = chooseBotAccusation(callerSeat.botModule ?? 'random', candidates);
+            const targetRole = onlineRoom.chainTargetRole;
+            schedule(() => {
+              onlineResolveChainGuess(onlineRoom, onlineRoom.activeSeatIndex, pick, targetRole).catch(
+                console.error
+              );
+            }, 1450);
+          }
+        }
+      }
+      return;
+    }
+
+    // 3. Host auto-drives BOT accusation using the bot's assigned strategy module!
     if (onlineRoom.phase === 'accusation' && onlineRoom.accuserSeatIndex >= 0) {
       const accuserSeat = onlineRoom.seats[onlineRoom.accuserSeatIndex];
       if (accuserSeat?.isBot) {
@@ -764,7 +1027,15 @@ export default function App() {
         }
       }
     }
-  }, [appMode, isOnlineHost, onlineAdvanceChain, onlineResolveAccusation, onlineRoom, schedule]);
+  }, [
+    appMode,
+    isOnlineHost,
+    onlineAdvanceChain,
+    onlineResolveAccusation,
+    onlineResolveChainGuess,
+    onlineRoom,
+    schedule,
+  ]);
 
   // --- Auth & Online Room Handlers ---
   const handleSignIn = async () => {
@@ -795,6 +1066,7 @@ export default function App() {
         totalRounds: settings.totalRounds,
         pointPreset: settings.pointPreset,
         ruleVariant: settings.ruleVariant,
+        swapOnWrongGuess: settings.swapOnWrongGuess,
         extraRoleBehavior: settings.extraRoleBehavior,
         botFillMode: settings.botFillMode,
       });
@@ -994,6 +1266,9 @@ export default function App() {
       setActiveSeatIndex(-1);
       setAccuserSeatIndex(-1);
       setAccusedSeatIndex(-1);
+      setChainTargetRole(null);
+      setEliminatedSeatIndices([]);
+      setSwapEvent(null);
       setLastJudgmentCorrect(null);
       setLastStolenAmount(0);
       setPendingPeekQueue(
@@ -1055,20 +1330,35 @@ export default function App() {
       if (kingIdx < 0) return;
       revealSeatRole(kingIdx);
       setActiveSeatIndex(kingIdx);
+      setEliminatedSeatIndices([]);
       setPhase('king_reveal');
       sound.playRoyalChime('king');
       emitBurst(kingIdx, ROLE_DEFS.king.accentHex, 22);
       const hasQueen = states.some((s) => s.roleId === 'queen');
+      const targetRole: RoleId | null = settings.swapOnWrongGuess
+        ? hasQueen
+          ? 'queen'
+          : 'minister'
+        : null;
+      setChainTargetRole(targetRole);
       setSpeech({
         seatIndex: kingIdx,
         speakerName: settings.players[kingIdx].name,
         roleId: 'king',
-        text: hasQueen ? '“Who is my Queen?”' : '“Who is my Minister?”',
-        subtext: 'Raja reveals first and starts the chain.',
-        tone: 'royal',
+        text: targetRole
+          ? `“Who is my ${ROLE_DEFS[targetRole].englishName}?”`
+          : hasQueen
+            ? '“Who is my Queen?”'
+            : '“Who is my Minister?”',
+        subtext: targetRole
+          ? settings.players[kingIdx].isHuman
+            ? 'Choose a seated player — wrong guess swaps places!'
+            : `${settings.players[kingIdx].name} is guessing...`
+          : 'Raja reveals first and starts the chain.',
+        tone: targetRole ? 'alert' : 'royal',
       });
     },
-    [emitBurst, findSeatByRole, revealSeatRole, settings.players]
+    [emitBurst, findSeatByRole, revealSeatRole, settings.players, settings.swapOnWrongGuess]
   );
 
   const handleLocalDrawChits = () => {
@@ -1254,6 +1544,168 @@ export default function App() {
     [resolveLocalAccusation, schedule, settings.players]
   );
 
+  const resolveLocalChainGuess = useCallback(
+    (callerIdx: number, pickedIdx: number, targetRole: RoleId, statesSnapshot: PlayerRoundState[]) => {
+      clearTimers();
+      const callerState = statesSnapshot[callerIdx];
+      const pickedState = statesSnapshot[pickedIdx];
+      if (!callerState || !pickedState) return;
+      const callerName = settings.players[callerIdx].name;
+      const pickedName = settings.players[pickedIdx].name;
+      const targetDef = ROLE_DEFS[targetRole];
+      const callerDef = ROLE_DEFS[callerState.roleId];
+
+      if (pickedState.roleId === targetRole) {
+        // RIGHT GUESS! Reveal target role and move chain forward
+        const nextStates = statesSnapshot.map((rs, i) =>
+          i === pickedIdx ? { ...rs, revealed: true } : rs
+        );
+        setRoundStates(nextStates);
+        setEliminatedSeatIndices([]);
+        setActiveSeatIndex(pickedIdx);
+        sound.playRoyalChime(targetRole === 'queen' ? 'queen' : targetRole === 'minister' ? 'minister' : 'police');
+        emitBurst(pickedIdx, targetDef.accentHex, 26);
+
+        if (targetRole === 'queen') {
+          setPhase('queen_reveal');
+          const hasExtras = extraRevealQueue.length > 0;
+          setChainTargetRole(hasExtras ? null : 'minister');
+          setSpeech({
+            seatIndex: pickedIdx,
+            speakerName: pickedName,
+            roleId: 'queen',
+            text: `Right! ${pickedName} is the Queen!`,
+            subtext: hasExtras
+              ? 'Reveal extra roles next.'
+              : `${pickedName} now guesses the Minister — wrong guess swaps places!`,
+            tone: 'success',
+          });
+          return;
+        }
+        if (targetRole === 'minister') {
+          const isDirect = settings.ruleVariant === 'direct' || settings.playerCount === 4;
+          setPhase('minister_reveal');
+          setChainTargetRole(isDirect ? null : 'police');
+          setSpeech({
+            seatIndex: pickedIdx,
+            speakerName: pickedName,
+            roleId: 'minister',
+            text: `Right! ${pickedName} is the Minister!`,
+            subtext: isDirect
+              ? `${pickedName} will now accuse the Thief!`
+              : `${pickedName} now guesses the Police — wrong guess swaps places!`,
+            tone: 'success',
+          });
+          if (isDirect) {
+            schedule(() => enterLocalAccusation(pickedIdx, nextStates), 1250);
+          }
+          return;
+        }
+        if (targetRole === 'police') {
+          setPhase('police_reveal');
+          setChainTargetRole(null);
+          setSpeech({
+            seatIndex: pickedIdx,
+            speakerName: pickedName,
+            roleId: 'police',
+            text: `Right! ${pickedName} is the Police!`,
+            subtext: `${pickedName} will now catch the Thief!`,
+            tone: 'success',
+          });
+          schedule(() => enterLocalAccusation(pickedIdx, nextStates), 1250);
+        }
+        return;
+      }
+
+      // WRONG GUESS! Both players SWAP roles & places!
+      const swappedStates = statesSnapshot.map((rs, i) => {
+        if (i === callerIdx) {
+          return {
+            ...rs,
+            roleId: pickedState.roleId,
+            pointsOnChit: pickedState.pointsOnChit,
+            revealed: false,
+          };
+        }
+        if (i === pickedIdx) {
+          return {
+            ...rs,
+            roleId: callerState.roleId,
+            pointsOnChit: callerState.pointsOnChit,
+            revealed: true,
+          };
+        }
+        return rs;
+      });
+      setRoundStates(swappedStates);
+      setActiveSeatIndex(pickedIdx);
+      setEliminatedSeatIndices((prev) => (prev.includes(callerIdx) ? prev : [...prev, callerIdx]));
+      swapIdRef.current += 1;
+      setSwapEvent({
+        id: swapIdRef.current,
+        fromSeat: callerIdx,
+        toSeat: pickedIdx,
+        roleId: callerState.roleId,
+      });
+      sound.playSwap();
+      setSpeech({
+        seatIndex: pickedIdx,
+        speakerName: pickedName,
+        roleId: callerState.roleId,
+        text: `Wrong! ${callerName} & ${pickedName} swapped!`,
+        subtext: `${pickedName} is now ${callerDef.englishName} and guesses the ${targetDef.englishName}!`,
+        tone: 'theft',
+      });
+    },
+    [
+      clearTimers,
+      emitBurst,
+      enterLocalAccusation,
+      extraRevealQueue.length,
+      schedule,
+      settings.playerCount,
+      settings.players,
+      settings.ruleVariant,
+    ]
+  );
+
+  // Auto-drive BOT guesses during local Guess & Swap chain!
+  useEffect(() => {
+    if (appMode !== 'local' || !chainTargetRole) return;
+    if (!['king_reveal', 'queen_reveal', 'minister_reveal'].includes(phase)) return;
+    if (activeSeatIndex < 0) return;
+    const callerPlayer = settings.players[activeSeatIndex];
+    if (!callerPlayer || callerPlayer.isHuman) return;
+
+    const candidates = roundStates
+      .map((rs, idx) => ({ seatIndex: idx, tellStyle: rs.tellStyle }))
+      .filter(
+        (c) =>
+          c.seatIndex !== activeSeatIndex &&
+          !roundStates[c.seatIndex]?.revealed &&
+          !eliminatedSeatIndices.includes(c.seatIndex)
+      );
+    if (candidates.length === 0) return;
+
+    const id = schedule(() => {
+      const picked = chooseBotAccusation(callerPlayer.botModule ?? 'random', candidates);
+      if (picked >= 0) {
+        resolveLocalChainGuess(activeSeatIndex, picked, chainTargetRole, roundStates);
+      }
+    }, 1500);
+    return () => window.clearTimeout(id);
+  }, [
+    activeSeatIndex,
+    appMode,
+    chainTargetRole,
+    eliminatedSeatIndices,
+    phase,
+    resolveLocalChainGuess,
+    roundStates,
+    schedule,
+    settings.players,
+  ]);
+
   const handleLocalAdvanceChain = () => {
     sound.playPaperFlip();
     if (phase === 'king_reveal') {
@@ -1314,20 +1766,24 @@ export default function App() {
       }
       const ministerIdx = findSeatByRole(roundStates, 'minister');
       if (ministerIdx >= 0) {
+        const isDirect = settings.ruleVariant === 'direct' || settings.playerCount === 4;
+        const nextTarget: RoleId | null = settings.swapOnWrongGuess && !isDirect ? 'police' : null;
         revealSeatRole(ministerIdx);
         setActiveSeatIndex(ministerIdx);
         setPhase('minister_reveal');
+        setEliminatedSeatIndices([]);
+        setChainTargetRole(nextTarget);
         sound.playRoyalChime('minister');
         emitBurst(ministerIdx, ROLE_DEFS.minister.accentHex, 18);
         setSpeech({
           seatIndex: ministerIdx,
           speakerName: settings.players[ministerIdx].name,
           roleId: 'minister',
-          text:
-            settings.ruleVariant === 'direct'
-              ? '“I am your Minister! Time to unmask the Thief.”'
-              : '“I am your Minister! Who is my Police?”',
-          tone: 'royal',
+          text: isDirect
+            ? '“I am your Minister! Time to unmask the Thief.”'
+            : '“I am your Minister! Who is my Police?”',
+          subtext: nextTarget ? 'Choose a seated player — wrong guess swaps places!' : undefined,
+          tone: nextTarget ? 'alert' : 'royal',
         });
       }
       return;
@@ -1485,23 +1941,77 @@ export default function App() {
     return history;
   }, [appMode, onlineRoom, onlineRounds, history]);
 
+  const stageChainTargetRole: RoleId | null = inOnlineMatch
+    ? (onlineRoom!.chainTargetRole ?? null)
+    : chainTargetRole;
+  const stageEliminatedSeats: number[] = inOnlineMatch
+    ? (onlineRoom!.eliminatedSeatIndices ?? [])
+    : eliminatedSeatIndices;
+  const stageSwapEvent: SwapEvent | null = inOnlineMatch
+    ? (onlineRoom!.swapEvent ?? null)
+    : swapEvent;
+
+  const isChainGuessPhase =
+    stageChainTargetRole !== null &&
+    ['king_reveal', 'queen_reveal', 'minister_reveal'].includes(stagePhase);
+
+  const isMyChainGuessTurn = inOnlineMatch
+    ? isChainGuessPhase && onlineRoom!.activeSeatIndex === myOnlineSeatIndex
+    : isChainGuessPhase &&
+      activeSeatIndex >= 0 &&
+      Boolean(settings.players[activeSeatIndex]?.isHuman);
+
   const isMyAccusationTurn = inOnlineMatch
     ? onlineRoom!.phase === 'accusation' && onlineRoom!.accuserSeatIndex === myOnlineSeatIndex
     : phase === 'accusation' &&
       accuserSeatIndex >= 0 &&
       Boolean(settings.players[accuserSeatIndex]?.isHuman);
 
+  const isMyPickTurn = isMyAccusationTurn || isMyChainGuessTurn;
+
   const selectableSeatIndices = useMemo(() => {
-    if (!isMyAccusationTurn) return [];
+    if (!isMyPickTurn) return [];
     return stageRoundStates
       .map((rs, idx) => ({ rs, idx }))
-      .filter(({ rs, idx }) => !rs.revealed && idx !== stageAccuserSeat)
+      .filter(({ rs, idx }) => {
+        if (rs.revealed) return false;
+        if (isMyAccusationTurn) return idx !== stageAccuserSeat;
+        return idx !== stageActiveSeat && !stageEliminatedSeats.includes(idx);
+      })
       .map(({ idx }) => idx);
-  }, [isMyAccusationTurn, stageAccuserSeat, stageRoundStates]);
+  }, [
+    isMyAccusationTurn,
+    isMyPickTurn,
+    stageAccuserSeat,
+    stageActiveSeat,
+    stageEliminatedSeats,
+    stageRoundStates,
+  ]);
 
   const handleSeatClick = useCallback(
     (seatIdx: number) => {
-      if (!isMyAccusationTurn || !selectableSeatIndices.includes(seatIdx)) return;
+      if (!isMyPickTurn || !selectableSeatIndices.includes(seatIdx)) return;
+      if (isMyChainGuessTurn && stageChainTargetRole) {
+        if (inOnlineMatch && onlineRoom && userProfile) {
+          sound.playClick();
+          if (isOnlineHost) {
+            onlineResolveChainGuess(
+              onlineRoom,
+              onlineRoom.activeSeatIndex,
+              seatIdx,
+              stageChainTargetRole
+            ).catch(console.error);
+          } else {
+            submitPlayerAction(onlineRoom.code, userProfile.uid, 'guess', seatIdx).catch(
+              console.error
+            );
+          }
+        } else {
+          resolveLocalChainGuess(activeSeatIndex, seatIdx, stageChainTargetRole, roundStates);
+        }
+        return;
+      }
+
       if (inOnlineMatch && onlineRoom && userProfile) {
         sound.playSuspensePulse();
         if (isOnlineHost) {
@@ -1519,14 +2029,19 @@ export default function App() {
     },
     [
       accuserSeatIndex,
+      activeSeatIndex,
       inOnlineMatch,
-      isMyAccusationTurn,
+      isMyChainGuessTurn,
+      isMyPickTurn,
       isOnlineHost,
       onlineResolveAccusation,
+      onlineResolveChainGuess,
       onlineRoom,
       resolveLocalAccusation,
+      resolveLocalChainGuess,
       roundStates,
       selectableSeatIndices,
+      stageChainTargetRole,
       userProfile,
     ]
   );
@@ -1564,6 +2079,7 @@ export default function App() {
 
   const showOnlineAdvanceButton =
     inOnlineMatch &&
+    !stageChainTargetRole &&
     (isOnlineHost || onlineRoom!.activeSeatIndex === myOnlineSeatIndex) &&
     ['draw', 'king_reveal', 'queen_reveal', 'extra_reveal', 'minister_reveal', 'police_reveal'].includes(
       onlineRoom!.phase
@@ -1585,6 +2101,8 @@ export default function App() {
           cameraPreset={cameraPreset}
           cameraResetSignal={cameraResetSignal}
           selectableSeatIndices={selectableSeatIndices}
+          eliminatedSeatIndices={stageEliminatedSeats}
+          swapEvent={stageSwapEvent}
           burstRequest={burstRequest}
           lastJudgmentCorrect={stageJudgmentCorrect}
           onSeatClick={handleSeatClick}
@@ -1666,7 +2184,17 @@ export default function App() {
                       )}
                     </div>
                   )}
-                  {!showRole && botMod && !tellLabel && (
+                  {!showRole && isChainGuessPhase && stageEliminatedSeats.includes(anchor.seatIndex) && stageChainTargetRole && (
+                    <div className="text-[10px] text-[#9aa5b1] text-center mt-0.5">
+                      Not {ROLE_DEFS[stageChainTargetRole].englishName}
+                    </div>
+                  )}
+                  {!showRole && isChainGuessPhase && isSelectable && stageChainTargetRole && (
+                    <div className="text-[10px] font-semibold text-[#f3bd6f] text-center mt-0.5">
+                      Guess {ROLE_DEFS[stageChainTargetRole].englishName}?
+                    </div>
+                  )}
+                  {!showRole && botMod && !tellLabel && !(isChainGuessPhase && (isSelectable || stageEliminatedSeats.includes(anchor.seatIndex))) && (
                     <div className="text-[10px] text-center mt-0.5" style={{ color: botMod.accentHex }}>
                       {botMod.shortLabel} AI
                     </div>
@@ -2134,6 +2662,7 @@ export default function App() {
               </button>
             )}
             {!inOnlineMatch &&
+              !stageChainTargetRole &&
               ['king_reveal', 'queen_reveal', 'extra_reveal', 'minister_reveal', 'police_reveal'].includes(
                 phase
               ) && (
@@ -2151,15 +2680,23 @@ export default function App() {
                 </button>
               )}
 
-            {/* Quick Accusation Target Buttons */}
-            {isMyAccusationTurn && (
+            {/* Quick Guess / Accusation Target Buttons */}
+            {isMyPickTurn && (
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-medium text-[#e5ba7d] mr-1">Accuse:</span>
+                <span className="text-[11px] font-medium text-[#e5ba7d] mr-1">
+                  {isMyChainGuessTurn && stageChainTargetRole
+                    ? `Pick ${ROLE_DEFS[stageChainTargetRole].englishName}:`
+                    : 'Accuse:'}
+                </span>
                 {selectableSeatIndices.map((idx) => (
                   <button
                     key={idx}
                     onClick={() => handleSeatClick(idx)}
-                    className="px-3 py-1.5 rounded-lg bg-[#2c1a16] hover:bg-[#a6362f] border border-[#e08256]/55 text-xs font-semibold text-[#f9ebd4] transition-colors cursor-pointer whitespace-nowrap"
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      isMyChainGuessTurn
+                        ? 'bg-[#281e12] hover:bg-[#d4a24c] hover:text-[#1a1109] border-[#ecc372]/55 text-[#f9ebd4]'
+                        : 'bg-[#2c1a16] hover:bg-[#a6362f] border-[#e08256]/55 text-[#f9ebd4]'
+                    }`}
                   >
                     {stagePlayers[idx]?.name}
                   </button>

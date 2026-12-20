@@ -82,10 +82,10 @@ export function RulesModal({ pointPreset, onClose }: RulesModalProps) {
             </h3>
             <ol className="list-decimal list-inside space-y-1 text-xs leading-relaxed text-[#d4c8b2]">
               <li>Chits are shaken and tossed into the center. Each player grabs one and peeks privately.</li>
-              <li><strong>King (Raja)</strong> reveals first and asks: <em>"Who is my Queen?"</em></li>
-              <li><strong>Queen (Rani)</strong> reveals and calls: <em>"Who is my Minister?"</em> (In 4-player games, King calls Minister directly.)</li>
-              <li><strong>Minister (Mantri)</strong> reveals and calls the <strong>Police (Sipahi)</strong> in Chain mode — or makes a Direct Guess in Direct mode.</li>
-              <li>The detective clicks one unrevealed player on the 3D table to accuse them as the <strong>Thief (Chor)</strong>.</li>
+              <li><strong>King (Raja)</strong> reveals first and chooses which unrevealed player holds the <strong>Queen (Rani)</strong> (or Minister in 4-player games).</li>
+              <li><strong>Guess &amp; Swap Rule:</strong> If a caller guesses the next role <strong>wrong</strong>, both players immediately <strong>swap chits &amp; places</strong> — the newly crowned holder now takes the guess, and the former caller is ruled out for that step!</li>
+              <li>Once found, the <strong>Queen</strong> guesses the <strong>Minister</strong>, and the <strong>Minister</strong> guesses the <strong>Police</strong> (or accuses the Thief directly in Direct mode).</li>
+              <li>Finally, the detective picks one unrevealed player on the 3D table to accuse them as the <strong>Thief (Chor)</strong>.</li>
             </ol>
           </section>
 

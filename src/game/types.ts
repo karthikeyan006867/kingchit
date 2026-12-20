@@ -98,11 +98,19 @@ export interface RoundRecord {
   stolenAmount: number;
 }
 
+export interface SwapEvent {
+  id: number;
+  fromSeat: number;
+  toSeat: number;
+  roleId: RoleId;
+}
+
 export interface GameSettings {
   playerCount: number; // 4 to 8
   totalRounds: number; // 3, 5, 10, 15
   pointPreset: PointPresetId;
   ruleVariant: RuleVariant;
+  swapOnWrongGuess: boolean;
   extraRoleBehavior: ExtraRoleBehavior;
   botFillMode: BotModuleId;
   players: PlayerConfig[];
@@ -172,12 +180,16 @@ export interface OnlineRoom {
   totalRounds: number;
   pointPreset: PointPresetId;
   ruleVariant: RuleVariant;
+  swapOnWrongGuess?: boolean;
   extraRoleBehavior: ExtraRoleBehavior;
   botFillMode: BotModuleId;
   roundNumber: number;
   activeSeatIndex: number;
   accuserSeatIndex: number;
   accusedSeatIndex: number;
+  chainTargetRole?: RoleId | null;
+  eliminatedSeatIndices?: number[];
+  swapEvent?: SwapEvent | null;
   lastJudgmentCorrect?: boolean | null;
   lastStolenAmount: number;
   memberUids: string[];
@@ -187,7 +199,7 @@ export interface OnlineRoom {
   tellsBySeat: Record<string, TellStyle>;
   speech?: SpeechCallout | null;
   pendingAccusedSeatIndex?: number;
-  pendingActionType?: 'none' | 'accuse' | 'advance' | null;
+  pendingActionType?: 'none' | 'guess' | 'accuse' | 'advance' | null;
   pendingActionByUid?: string | null;
 }
 

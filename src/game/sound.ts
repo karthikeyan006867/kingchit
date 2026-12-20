@@ -192,6 +192,43 @@ class SoundEngine {
     });
   }
 
+  public playSwap(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Two crossing paper whooshes + resonant brass clash
+    const src = ctx.createBufferSource();
+    src.buffer = this.createNoiseBuffer(ctx, 0.34);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(900, now);
+    filter.frequency.exponentialRampToValueAtTime(2600, now + 0.14);
+    filter.frequency.exponentialRampToValueAtTime(700, now + 0.32);
+    filter.Q.setValueAtTime(1.8, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.exponentialRampToValueAtTime(0.09, now + 0.08);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.33);
+    src.connect(filter).connect(nGain).connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.34);
+
+    [440, 329.63, 493.88].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      const t = now + i * 0.07;
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(i === 1 ? freq * 0.85 : freq * 1.12, t + 0.18);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(0.07, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.28);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
+
   public playClick(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

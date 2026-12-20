@@ -358,6 +358,30 @@ export function OnlineRoomModal({
                   </div>
                 </div>
 
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-[#120d17] border border-[#d4a24c]/18 rounded-lg px-3 py-2">
+                  <span className="text-[#c8bca6]">
+                    Wrong guess on next role swaps both players&apos; chits
+                  </span>
+                  <div className="flex items-center gap-1 p-0.5 rounded bg-[#1a1321]">
+                    <button
+                      onClick={() => onUpdateSettings({ swapOnWrongGuess: true })}
+                      className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer ${
+                        settings.swapOnWrongGuess ? 'bg-[#d4a24c] text-[#1a1109]' : 'text-[#c4b7a0]'
+                      }`}
+                    >
+                      Guess &amp; Swap
+                    </button>
+                    <button
+                      onClick={() => onUpdateSettings({ swapOnWrongGuess: false })}
+                      className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer ${
+                        !settings.swapOnWrongGuess ? 'bg-[#d4a24c] text-[#1a1109]' : 'text-[#c4b7a0]'
+                      }`}
+                    >
+                      Auto Reveal
+                    </button>
+                  </div>
+                </div>
+
                 {/* Bot Backfill Module Selector */}
                 <div>
                   <span className="block text-[10px] uppercase tracking-wider text-[#b8ac98] mb-1.5">

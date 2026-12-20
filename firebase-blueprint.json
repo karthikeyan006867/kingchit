@@ -149,6 +149,9 @@
           "type": "string",
           "enum": ["chain", "direct"]
         },
+        "swapOnWrongGuess": {
+          "type": "boolean"
+        },
         "extraRoleBehavior": {
           "type": "string",
           "enum": ["reveal_chain", "stay_hidden"]
@@ -168,6 +171,16 @@
         },
         "accusedSeatIndex": {
           "type": "integer"
+        },
+        "chainTargetRole": {
+          "type": "string",
+          "enum": ["king", "queen", "minister", "police", "thief", "judge", "doctor", "soldier"]
+        },
+        "eliminatedSeatIndices": {
+          "type": "array"
+        },
+        "swapEvent": {
+          "type": "object"
         },
         "lastJudgmentCorrect": {
           "type": "boolean"
@@ -195,7 +208,7 @@
         },
         "pendingActionType": {
           "type": "string",
-          "enum": ["none", "accuse", "advance"]
+          "enum": ["none", "guess", "accuse", "advance"]
         },
         "pendingAccusedSeatIndex": {
           "type": "integer"

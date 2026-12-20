@@ -210,6 +210,34 @@ export function LobbyModal({
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-[#1c1423] border border-[#d4a24c]/18 rounded-lg px-3.5 py-2.5">
+            <span className="text-[#c8bca6]">
+              Chain calls (King → Queen → Minister → Police)
+            </span>
+            <div className="flex items-center gap-1 p-0.5 rounded bg-[#140e18]">
+              <button
+                onClick={() => onUpdateSettings({ swapOnWrongGuess: true })}
+                className={`px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${
+                  settings.swapOnWrongGuess
+                    ? 'bg-[#d4a24c] text-[#1a1109]'
+                    : 'text-[#c4b7a0] hover:text-[#f5efe2]'
+                }`}
+              >
+                Guess &amp; Swap
+              </button>
+              <button
+                onClick={() => onUpdateSettings({ swapOnWrongGuess: false })}
+                className={`px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${
+                  !settings.swapOnWrongGuess
+                    ? 'bg-[#d4a24c] text-[#1a1109]'
+                    : 'text-[#c4b7a0] hover:text-[#f5efe2]'
+                }`}
+              >
+                Auto Reveal
+              </button>
+            </div>
+          </div>
+
           {settings.playerCount >= 6 && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-[#1c1423] border border-[#d4a24c]/18 rounded-lg px-3.5 py-2.5">
               <span className="text-[#c8bca6]">

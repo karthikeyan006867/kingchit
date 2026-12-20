@@ -202,6 +202,7 @@ export interface CreateRoomOptions {
   totalRounds: number;
   pointPreset: PointPresetId;
   ruleVariant: RuleVariant;
+  swapOnWrongGuess: boolean;
   extraRoleBehavior: ExtraRoleBehavior;
   botFillMode: BotModuleId;
 }
@@ -249,12 +250,16 @@ export async function createOnlineRoom(
     totalRounds: [3, 5, 10, 15].includes(opts.totalRounds) ? opts.totalRounds : 10,
     pointPreset: opts.pointPreset,
     ruleVariant: opts.ruleVariant,
+    swapOnWrongGuess: opts.swapOnWrongGuess,
     extraRoleBehavior: opts.extraRoleBehavior,
     botFillMode: opts.botFillMode,
     roundNumber: 0,
     activeSeatIndex: -1,
     accuserSeatIndex: -1,
     accusedSeatIndex: -1,
+    chainTargetRole: null,
+    eliminatedSeatIndices: [],
+    swapEvent: null,
     lastJudgmentCorrect: null,
     lastStolenAmount: 0,
     memberUids: [host.uid],
@@ -465,6 +470,44 @@ export async function revealSeatAndUpdateRoom(
   }
 }
 
+export async function swapSeatsAndUpdateRoom(
+  code: string,
+  seatA: number,
+  secA: SeatSecretDoc,
+  seatB: number,
+  secB: SeatSecretDoc,
+  revealedRolesNext: Record<string, RevealedRoleInfo>,
+  roomPatch: Partial<OnlineRoom>
+): Promise<void> {
+  // Atomically swap secret role & point chits between the two players while keeping each seat's ownerUid intact
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'rooms', code, 'secrets', `seat_${seatA}`), {
+    roleId: secB.roleId,
+    pointsOnChit: secB.pointsOnChit,
+    revealed: false,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'rooms', code, 'secrets', `seat_${seatB}`), {
+    roleId: secA.roleId,
+    pointsOnChit: secA.pointsOnChit,
+    revealed: true,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'rooms', code), {
+    ...roomPatch,
+    revealedRoles: revealedRolesNext,
+    pendingAccusedSeatIndex: -1,
+    pendingActionType: 'none',
+    pendingActionByUid: null,
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `rooms/${code}/secrets`);
+  }
+}
+
 export async function commitJudgmentAndLedger(
   code: string,
   ledger: RoundLedgerEntry,
@@ -513,7 +556,7 @@ export async function commitJudgmentAndLedger(
 export async function submitPlayerAction(
   code: string,
   uid: string,
-  actionType: 'accuse' | 'advance',
+  actionType: 'guess' | 'accuse' | 'advance',
   accusedSeatIndex = -1
 ): Promise<void> {
   const path = `rooms/${code}`;
